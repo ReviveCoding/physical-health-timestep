@@ -21,6 +21,7 @@ def predict_file(
     observed_steps=None,
     device="cpu",
     expected_rul_cap=None,
+    expected_fit=None,
 ):
     model_file, observations_file, output_file = map(
         Path, (model_file, observations_file, output_file)
@@ -34,6 +35,19 @@ def predict_file(
         raise ValueError(
             f"Expected RUL cap {expected_rul_cap:g}, checkpoint uses {meta['config']['rul_cap']:g}."
         )
+    if expected_fit:
+        actual = dict(
+            epochs=meta["config"]["epochs"],
+            mode=meta["mode"],
+            members=len(meta["seeds"]),
+            seed_start=meta["seeds"][0],
+            seeds=tuple(meta["seeds"]),
+        )
+        for field, expected in expected_fit.items():
+            if actual[field] != expected:
+                raise ValueError(
+                    f"Checkpoint {field} mismatch: requested {expected}, stored {actual[field]}."
+                )
     subset = select_subset(observations_file, meta["subset"])
     histories = read_histories(
         observations_file,

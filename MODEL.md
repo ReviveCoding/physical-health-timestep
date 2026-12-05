@@ -68,6 +68,8 @@ python verify_cuda.py --device cuda:0 --data data --output gpu_check.json
 python -m unittest discover -p 'test*.py'
 ```
 
+For `run_cmapss.py --evaluate-only`, explicit `--epochs`, `--members` and `--seed-start` values must agree with the checkpoint. Omit them to use the stored epochs and seeds.
+
 ## Verification and outputs
 
 The CPU benchmark replay reproduced 42,420 per-engine, per-seed endpoint RUL outputs across four subsets. Changing observations after the cutoff left each prefix prediction unchanged. A CUDA check used PyTorch 2.8.0+cu128 on an RTX 4090 Laptop GPU, five FD004 training engines, two test engines, two seeds and two epochs per stage. It covered F/G/H training, inference with both ensemble modes and loading the checkpoints on CPU. The largest CPU/GPU difference across the sampled PHT and RUL outputs was 0.000816 cycles. The original device check passed 20 tests on the CUDA host. On the CPU-only host, 19 passed and one GPU test was skipped. [Verification records](verification/)

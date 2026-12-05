@@ -8,11 +8,15 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from filelock import FileLock
 
 import ablation as study
 from cmapss import SUBSETS
+from devices import resolve_device
 from fd001 import read_histories
 from predict_ablation import forecast, output_path, regressor
+from score_ablation import model_set_digest, read_forecasts
+from score_tables import locked_results
 from storage import atomic_write, write_json
 
 
@@ -24,7 +28,10 @@ def digest(path):
         return checksum.hexdigest()
 
 
-def replay_prefixes(histories, lengths, forecasts, work, subset, arm, backend):
+def replay_prefixes(
+    histories, lengths, forecasts, work, subset, arm, backend, inference_device="cpu"
+):
+    device = resolve_device(inference_device)
     order = np.argsort(lengths, kind="stable")
     sample = [int(order[0]), int(order[len(order) // 2]), int(order[-1])]
     offsets = np.r_[0, np.cumsum(lengths)[:-1]]
@@ -32,11 +39,11 @@ def replay_prefixes(histories, lengths, forecasts, work, subset, arm, backend):
     feature, f_cap, _ = arm
     for column in (0, len(study.DEFAULT_SEEDS) - 1):
         seed = study.DEFAULT_SEEDS[column]
-        head = regressor(study.load_member(work, subset, *arm, seed, backend), "cpu")
+        head = regressor(study.load_member(work, subset, *arm, seed, backend), device)
         clock = None
         if feature == "pht":
             _, state = study.get_clock(work, subset, f_cap, seed, backend)
-            clock = regressor(state, "cpu")
+            clock = regressor(state, device)
         for pos in sample:
             time, sensors = histories[pos]
             cutoffs = sorted(
@@ -44,7 +51,12 @@ def replay_prefixes(histories, lengths, forecasts, work, subset, arm, backend):
             )
             for cutoff in cutoffs:
                 local = forecast(
-                    time[:cutoff], sensors[:cutoff], feature, clock, head, False
+                    time[:cutoff].to(device),
+                    sensors[:cutoff].to(device),
+                    feature,
+                    clock,
+                    head,
+                    False,
                 ).item()
                 stored = float(forecasts[offsets[pos] + cutoff - 1, column])
                 if not np.isclose(local, stored, atol=2.0e-3, rtol=5.0e-5):
@@ -56,10 +68,16 @@ def replay_prefixes(histories, lengths, forecasts, work, subset, arm, backend):
 
 
 def export_subset(data, work, results, subset):
+    with FileLock(str(work / ".predict-all_cycles.lock")), locked_results(results):
+        return _export_subset(data, work, results, subset)
+
+
+def _export_subset(data, work, results, subset):
     arms = study.conditions()
     names = [study.arm_name(*a) for a in arms]
     verified = json.loads((results / "verification.json").read_text())
-    if verified["scope"] != "all_cycles" or subset not in verified["subsets"]:
+    status = verified["subsets"].get(subset, {})
+    if not status or status.get("scope", verified["scope"]) != "all_cycles":
         raise ValueError("Expected completed all-cycle scoring for this subset.")
     config = json.loads((work / "protocol.json").read_text())
     backend = config["backend"]["device"]
@@ -67,33 +85,45 @@ def export_subset(data, work, results, subset):
     endpoint_members = []
     hashes = {}
     torch.set_num_threads(1)
-    histories = list(
-        read_histories(study.checked_data(data, subset, "test"), subset=subset).values()
-    )
+    test_file = study.checked_data(data, subset, "test")
+    file_hash = digest(test_file)
+    observed = read_histories(test_file, subset=subset)
+    ids = np.asarray(list(observed), dtype=np.int32)
+    histories = list(observed.values())
+    lengths = np.array([len(t) for t, _ in histories], dtype=np.int32)
     causal_replay_errors = []
-    ids = lengths = None
+    weights = {}
+    runtimes = set()
     for arm in arms:
         path = output_path(work, subset, arm, "all_cycles")
         hashes[str(path.relative_to(work))] = digest(path)
-        with np.load(path, allow_pickle=False) as record:
-            if (
-                str(record["arm"]) != study.arm_name(*arm)
-                or tuple(record["seeds"]) != study.DEFAULT_SEEDS
-            ):
-                raise ValueError(f"Incompatible forecast file {path}.")
-            if ids is None:
-                ids, lengths = record["engine_ids"], record["lengths"]
-            elif not (
-                np.array_equal(ids, record["engine_ids"])
-                and np.array_equal(lengths, record["lengths"])
-            ):
-                raise ValueError("Inconsistent engine observations.")
-            values = record["forecasts"]
-            causal_replay_errors.extend(
-                replay_prefixes(histories, lengths, values, work, subset, arm, backend)
+        values, runtime, weight_hash = read_forecasts(
+            work, subset, arm, "all_cycles", config, file_hash, lengths
+        )
+        weights[study.arm_name(*arm)] = weight_hash
+        runtimes.add(runtime)
+        causal_replay_errors.extend(
+            replay_prefixes(
+                histories,
+                lengths,
+                values,
+                work,
+                subset,
+                arm,
+                backend,
+                json.loads(runtime)["device"],
             )
-            evidence.append(values.mean(axis=1, dtype=np.float64))
-            endpoint_members.append(values[lengths.cumsum() - 1])
+        )
+        evidence.append(values.mean(axis=1, dtype=np.float64))
+        endpoint_members.append(values[lengths.cumsum() - 1])
+    if len(runtimes) != 1 or (
+        "forecast_model_set" in status
+        and model_set_digest(file_hash, runtime, weights)
+        != status["forecast_model_set"]
+    ):
+        raise ValueError(
+            f"{subset} forecasts differ from the scored models or inference runtime."
+        )
     means = np.stack(evidence, axis=1)
     members = np.stack(endpoint_members, axis=1)
     raw = np.loadtxt(study.checked_data(data, subset, "RUL"), ndmin=1)
@@ -148,8 +178,9 @@ def export_subset(data, work, results, subset):
         for name in ("training_anchors.json", "member.pt"):
             file = study.released_file(subset, name)
             weight_hashes[str(file.relative_to(study.ROOT))] = digest(file)
+    evidence_dir = results / subset if len(verified["subsets"]) > 1 else results
     atomic_write(
-        results / "forecasts.npz",
+        evidence_dir / "forecasts.npz",
         lambda f: np.savez_compressed(
             f,
             subset=subset,
@@ -163,16 +194,17 @@ def export_subset(data, work, results, subset):
         ),
     )
     write_json(
-        results / "evidence.json",
+        evidence_dir / "evidence.json",
         dict(
             subset=subset,
             training=config,
             checkpoints=weight_hashes,
             forecast_files=hashes,
-            compact_forecast_sha256=digest(results / "forecasts.npz"),
+            compact_forecast_sha256=digest(evidence_dir / "forecasts.npz"),
             independent_max_abs_rmse_error=max_error,
             verified_scalar_RMSEs=len(arms) * 3 * 3,
             direct_prefix_checks=len(causal_replay_errors),
+            prefix_replay_device=json.loads(runtime)["device"],
             max_abs_direct_prefix_error=max(causal_replay_errors),
             per_seed_endpoint_forecasts=int(members.size),
             per_seed_all_cycle_forecasts=int(means.size * len(study.DEFAULT_SEEDS)),

@@ -30,10 +30,17 @@ def run_subset(
     seeds,
     evaluate_only=False,
     results_root=None,
+    replay_checks=None,
 ):
     observations = data / f"test_{subset}.txt"
     folder = output / subset
     results = (results_root or output) / subset
+    seeds = tuple(seeds)
+    checks = (
+        dict(epochs=config.epochs, seeds=seeds)
+        if replay_checks is None
+        else replay_checks
+    )
     if not evaluate_only:
         fit_files(
             data / f"train_{subset}.txt",
@@ -52,6 +59,7 @@ def run_subset(
             results / f"predictions_{mode}.json",
             device=device,
             expected_rul_cap=config.rul_cap,
+            expected_fit=dict(checks, mode=mode),
         )
     for mode in modes:
         scored = score_file(
@@ -78,9 +86,21 @@ def main():
         "--workers", type=int, default=1, help="CPU processes; use 1 for CUDA"
     )
     p.add_argument("--modes", choices=MODES, nargs="+", default=list(MODES))
-    p.add_argument("--epochs", type=int, default=DEFAULT_CONFIG.epochs)
-    p.add_argument("--seed-start", type=int, default=7)
-    p.add_argument("--members", type=int, default=30)
+    p.add_argument(
+        "--epochs",
+        type=int,
+        help="Training epochs (default 360), or an explicit replay check",
+    )
+    p.add_argument(
+        "--seed-start",
+        type=int,
+        help="First training seed (default 7), or an explicit replay check",
+    )
+    p.add_argument(
+        "--members",
+        type=int,
+        help="Ensemble size (default 30), or an explicit replay check",
+    )
     p.add_argument(
         "--evaluate-only", action="store_true", help="Load trained models from output"
     )
@@ -95,11 +115,25 @@ def main():
     )
     args = p.parse_args()
     device = resolve_device(args.device)
-    seeds = tuple(range(args.seed_start, args.seed_start + args.members))
+    first = 7 if args.seed_start is None else args.seed_start
+    count = 30 if args.members is None else args.members
+    seeds = tuple(range(first, first + count))
+    replay_checks = None
+    if args.evaluate_only:
+        replay_checks = {
+            k: getattr(args, k)
+            for k in ("epochs", "seed_start", "members")
+            if getattr(args, k) is not None
+        }
+        if args.seed_start is not None and args.members is not None:
+            replay_checks["seeds"] = seeds
     modes = tuple(dict.fromkeys(args.modes))
     for mode in modes:
         validate_ensemble_options(mode, seeds)
-    config = FitConfig(epochs=args.epochs, rul_cap=args.rul_cap)
+    config = FitConfig(
+        epochs=DEFAULT_CONFIG.epochs if args.epochs is None else args.epochs,
+        rul_cap=args.rul_cap,
+    )
     for subset in dict.fromkeys(args.subsets):
         run_subset(
             args.data,
@@ -111,6 +145,7 @@ def main():
             config=config,
             seeds=seeds,
             evaluate_only=args.evaluate_only,
+            replay_checks=replay_checks,
             results_root=args.results_dir
             or (args.output / "replay" if args.evaluate_only else args.output),
         )

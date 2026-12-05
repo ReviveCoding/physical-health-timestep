@@ -173,7 +173,6 @@ def released_clock(subset):
     return anchor, bundle
 
 
-@lru_cache(maxsize=4)
 def use_published(output, backend):
     if backend != "cpu":
         return False

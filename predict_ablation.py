@@ -2,8 +2,11 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
+from zipfile import BadZipFile
+from zlib import error as ZlibError
 
 for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ.setdefault(variable, "1")
@@ -13,7 +16,7 @@ import torch
 
 import ablation as study
 from cmapss import SUBSETS
-from devices import resolve_device
+from devices import device_info, resolve_device
 from fd001 import read_histories
 from pht import _SequenceRegressor, align_timeline
 from storage import atomic_write
@@ -61,31 +64,117 @@ def output_path(output, subset, arm, scope):
     return Path(output) / subset / scope / (study.arm_name(*arm) + ".npz")
 
 
+def model_states(output, subset, arm, backend):
+    """Hash the exact CPU tensors that will be loaded, including fitted scales."""
+    digest = hashlib.sha256()
+    members = []
+    for seed in study.DEFAULT_SEEDS:
+        head = study.load_member(output, subset, *arm, seed, backend)
+        clock = None
+        if arm[0] == "pht":
+            _, clock = study.get_clock(output, subset, arm[1], seed, backend)
+        for role, state in (("H", head), ("G", clock or {})):
+            for name, tensor in sorted(state.items()):
+                array = tensor.detach().cpu().contiguous().numpy()
+                digest.update(
+                    json.dumps(
+                        [seed, role, name, array.dtype.str, array.shape]
+                    ).encode()
+                    + b"\n"
+                )
+                digest.update(array.tobytes())
+        members.append((head, clock))
+    return members, digest.hexdigest()
+
+
+def forecast_metadata(subset, arm, scope, backend, test_sha256, weights_sha256):
+    return dict(
+        forecast_format=2,
+        protocol=study.PROTOCOL,
+        subset=subset,
+        arm=study.arm_name(*arm),
+        scope=scope,
+        backend=backend,
+        test_sha256=test_sha256,
+        weights_sha256=weights_sha256,
+    )
+
+
+def read_cached(path, expected, ids, lengths):
+    """Validate a complete blind forecast before either reusing it or scoring it."""
+    with np.load(path, allow_pickle=False) as record:
+        if any(str(record[k]) != str(v) for k, v in expected.items()):
+            raise ValueError(f"Forecast metadata differs in {path}.")
+        runtime = str(record["inference_runtime"])
+        if json.loads(runtime)["device"] != str(record["inference"]):
+            raise ValueError(f"Inconsistent inference device in {path}.")
+        if not (
+            np.array_equal(record["seeds"], study.DEFAULT_SEEDS)
+            and np.array_equal(record["engine_ids"], ids)
+            and np.array_equal(record["lengths"], lengths)
+        ):
+            raise ValueError(f"Forecast engine grid or member order differs in {path}.")
+        values = record["forecasts"]
+        rows = int(lengths.sum()) if expected["scope"] == "all_cycles" else len(ids)
+        if (
+            values.shape != (rows, len(study.DEFAULT_SEEDS))
+            or values.dtype != np.float32
+            or not np.isfinite(values).all()
+            or hashlib.sha256(values.tobytes()).hexdigest()
+            != str(record["forecast_sha256"])
+        ):
+            raise ValueError(f"Incomplete or damaged forecasts in {path}.")
+    return values, runtime
+
+
+CACHE_ERRORS = (
+    ValueError,
+    TypeError,
+    KeyError,
+    EOFError,
+    OSError,
+    BadZipFile,
+    ZlibError,
+)
+
+
 def predict_arm(data, output, subset, arm, backend, prediction_device, scope):
     path = output_path(output, subset, arm, scope)
-    if path.exists():
-        return path
-    feature, f_cap, h_cap = arm
     device = resolve_device(prediction_device)
     observations_file = study.checked_data(data, subset, "test")
     hists = read_histories(observations_file, subset=subset)
-    histories = [(t.to(device), x.to(device)) for t, x in hists.values()]
     all_cycles = scope == "all_cycles"
-    lengths = np.array([len(t) for t, _ in histories], dtype=np.int32)
+    lengths = np.array([len(t) for t, _ in hists.values()], dtype=np.int32)
     ids = np.array(list(hists), dtype=np.int32)
+    members, weights_sha256 = model_states(output, subset, arm, backend)
+    metadata = forecast_metadata(
+        subset,
+        arm,
+        scope,
+        backend,
+        hashlib.sha256(observations_file.read_bytes()).hexdigest(),
+        weights_sha256,
+    )
+    metadata.update(
+        inference=str(device),
+        inference_runtime=json.dumps(device_info(device), sort_keys=True),
+    )
+    if path.exists():
+        try:
+            read_cached(path, metadata, ids, lengths)
+        except CACHE_ERRORS:
+            pass  # Legacy, stale or incomplete. Publish the replacement only after inference succeeds.
+        else:
+            return path
+    histories = [(t.to(device), x.to(device)) for t, x in hists.values()]
     predictions = np.empty(
         (int(lengths.sum()) if all_cycles else len(ids), len(study.DEFAULT_SEEDS)),
         np.float32,
     )
-    for column, seed in enumerate(study.DEFAULT_SEEDS):
-        head = regressor(study.load_member(output, subset, *arm, seed, backend), device)
-        clock = None
-        if feature == "pht":
-            _, state = study.get_clock(output, subset, f_cap, seed, backend)
-            clock = regressor(state, device)
-        values = [
-            forecast(t, x, feature, clock, head, all_cycles) for t, x in histories
-        ]
+    for column, (head_state, clock_state) in enumerate(members):
+        head = regressor(head_state, device)
+        clock = regressor(clock_state, device) if clock_state is not None else None
+        values = [forecast(t, x, arm[0], clock, head, all_cycles) for t, x in histories]
         predictions[:, column] = torch.cat(values).cpu().numpy()
     if not np.isfinite(predictions).all():
         raise ValueError("Prediction contains non-finite values.")
@@ -93,24 +182,18 @@ def predict_arm(data, output, subset, arm, backend, prediction_device, scope):
         path,
         lambda stream: np.savez_compressed(
             stream,
-            protocol=study.PROTOCOL,
-            subset=subset,
-            arm=study.arm_name(*arm),
-            backend=backend,
-            inference=str(device),
-            scope=scope,
+            **metadata,
             seeds=study.DEFAULT_SEEDS,
             engine_ids=ids,
             lengths=lengths,
             forecasts=predictions,
-            test_sha256=hashlib.sha256(observations_file.read_bytes()).hexdigest(),
+            forecast_sha256=hashlib.sha256(predictions.tobytes()).hexdigest(),
         ),
     )
     return path
 
 
 def main():
-    import json
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from filelock import FileLock
 
@@ -136,10 +219,9 @@ def main():
     with FileLock(str(a.output / f".predict-{a.scope}.lock")):
         jobs = [
             (a.data, a.output, subset, arm, backend, str(device), a.scope)
-            for subset in a.subsets
+            for subset in dict.fromkeys(a.subsets)
             for arm in study.conditions()
             if (not a.arms or study.arm_name(*arm) in a.arms)
-            and not output_path(a.output, subset, arm, a.scope).exists()
         ]
         if a.workers == 1:
             for job in jobs:

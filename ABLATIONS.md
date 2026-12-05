@@ -32,6 +32,12 @@ python score_ablation.py data work-cap-study results-cap-study/FD001 --subsets F
 
 Rerunning the fit in the same output directory resumes the remaining seeds. By default the released FD001–FD004 CPU checkpoints serve as controls. Pass `--refit-published` on the first run to train every condition on the same new host. Use a separate directory when changing devices or control policy. For CUDA, install a CUDA build of PyTorch and use `--device cuda:0 --workers 1`.
 
+Forecast files record fingerprints of each seed's H weights and normalization state, plus G for PHT conditions, the test-file hash, the inference device and PyTorch version. A matching run reuses the file after checking the engine and seed order and forecast arrays. Changed weights or devices and older forecast formats trigger fresh inference for the affected condition. Existing training checkpoints remain usable.
+
+When the weights and inference device match the released CPU controls, the verifier compares the endpoint prediction for each seed. GPU inference records the maximum difference from the CPU reference. Export also checks predictions on independently truncated histories using the same inference device.
+
+Scoring updates only the requested subsets and scopes. Rescoring endpoints with the same weights preserves existing all-cycle scores. After changing a subset's weights or device, rescore all cycles for that subset before combining results. With several subsets in one result directory, `export_ablation.py` writes their prediction records to separate subdirectories.
+
 ## Evaluation
 
 Average the 30 predictions for each engine before scoring the same predictions against raw RUL, `min(RUL, 120)` and `min(RUL, 125)`. Official test labels enter only after predictions have been saved. The primary metric is RMSE at each engine's last observed cycle. All-cycle results report both the square root of the mean of engine-level MSEs and the RMSE pooled over observations. Earlier-cycle truth equals the official endpoint RUL plus the difference between the last observed and current cycles.

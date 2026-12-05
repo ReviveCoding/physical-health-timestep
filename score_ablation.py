@@ -1,60 +1,59 @@
 """Score complete blinded forecasts and paired engine-bootstrap confidence intervals."""
 
 import argparse
-import csv
 import hashlib
-import io
 import json
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+from filelock import FileLock
 
 import ablation as study
 from cmapss import SUBSETS
-from predict_ablation import output_path
-from storage import atomic_write, write_json
-
-
-def write_csv(path, rows):
-    if not rows:
-        raise ValueError("Empty result table.")
-    stream = io.StringIO(newline="")
-    writer = csv.DictWriter(stream, fieldnames=rows[0], lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
-    atomic_write(path, lambda target: target.write(stream.getvalue().encode("utf-8")))
+from predict_ablation import (
+    CACHE_ERRORS,
+    forecast_metadata,
+    model_states,
+    output_path,
+    read_cached,
+)
+from score_tables import publish_scores
 
 
 def read_forecasts(root, subset, arm, scope, protocol, file_hash, lengths):
+    backend = protocol["backend"]["device"]
+    _, weights = model_states(root, subset, arm, backend)
+    expected = forecast_metadata(subset, arm, scope, backend, file_hash, weights)
     path = output_path(root, subset, arm, scope)
-    with np.load(path, allow_pickle=False) as z:
-        expected = (
-            study.PROTOCOL,
-            subset,
-            study.arm_name(*arm),
-            scope,
-            protocol["backend"]["device"],
-            file_hash,
+    try:
+        values, runtime = read_cached(
+            path, expected, np.arange(1, len(lengths) + 1), lengths
         )
-        actual = tuple(
-            str(z[key])
-            for key in ("protocol", "subset", "arm", "scope", "backend", "test_sha256")
-        )
-        if actual != expected or tuple(z["seeds"]) != study.DEFAULT_SEEDS:
-            raise ValueError(f"Forecast metadata mismatch in {path}.")
-        if not np.array_equal(
-            z["engine_ids"], np.arange(1, len(lengths) + 1)
-        ) or not np.array_equal(z["lengths"], lengths):
-            raise ValueError(f"Test engine IDs or lengths differ in {path}.")
-        forecasts = z["forecasts"]
-    rows = int(lengths.sum()) if scope == "all_cycles" else len(lengths)
-    if (
-        forecasts.shape != (rows, len(study.DEFAULT_SEEDS))
-        or not np.isfinite(forecasts).all()
-    ):
-        raise ValueError(f"Incomplete forecasts in {path}.")
-    return forecasts
+    except CACHE_ERRORS as exc:
+        raise ValueError(
+            f"Missing, stale or unverified forecast {path}. Run predict_ablation.py for {subset} with --scope {scope}."
+        ) from exc
+    return values, runtime, weights
+
+
+def model_set_digest(test_hash, runtime, weights):
+    return hashlib.sha256(
+        json.dumps([test_hash, runtime, weights], sort_keys=True).encode()
+    ).hexdigest()
+
+
+def check_released_endpoints(subset, fresh, inference_device, refit):
+    ref = json.loads(study.released_file(subset, "predictions_member.json").read_text())
+    published = np.array([r["member_rul"] for r in ref["engines"]], dtype=np.float32)
+    if fresh.shape != published.shape:
+        raise ValueError(f"{subset} released endpoint or member grid differs.")
+    maximum = float(np.abs(fresh - published).max())
+    reference_device = ref.get("inference_device", "cpu")
+    strict = not refit and reference_device == inference_device
+    if strict and not np.allclose(fresh, published, rtol=1e-6, atol=1e-4):
+        raise ValueError(f"Released reference replay failed in {subset}: {maximum}")
+    return maximum, {"device": reference_device, "same_device_weight_replay": strict}
 
 
 def scope_metrics(loss, lengths, counts, scope):
@@ -80,6 +79,19 @@ def ranked_contrasts(arms):
 
 
 def summarize(data, output, results, subsets, scope, replicates=10000, seed=20261204):
+    with FileLock(str(output / f".predict-{scope}.lock")):
+        return _summarize(
+            data,
+            output,
+            results,
+            tuple(dict.fromkeys(subsets)),
+            scope,
+            replicates,
+            seed,
+        )
+
+
+def _summarize(data, output, results, subsets, scope, replicates, seed):
     protocol = json.loads((output / "protocol.json").read_text())
     arms = study.conditions()
     if (
@@ -112,26 +124,27 @@ def summarize(data, output, results, subsets, scope, replicates=10000, seed=2026
             )
         ends = np.cumsum(lengths) - 1
         pred = []
-        published_error = None
+        runtimes = set()
+        weight_hashes = {}
+        published_error = reference_check = None
         for arm in arms:
-            forecasts = read_forecasts(
+            forecasts, runtime, weights = read_forecasts(
                 output, subset, arm, scope, protocol, file_hash, lengths
             )
+            runtimes.add(runtime)
+            if len(runtimes) != 1:
+                raise ValueError(
+                    f"{subset} uses mixed inference devices or runtimes. Re-run predict_ablation.py with one --device."
+                )
+            weight_hashes[study.arm_name(*arm)] = weights
             if protocol["backend"]["device"] == "cpu" and arm == ("pht", "120", "120"):
-                ref = json.loads(
-                    study.released_file(subset, "predictions_member.json").read_text()
-                )
-                released = np.array(
-                    [r["member_rul"] for r in ref["engines"]], dtype=np.float32
-                )
                 fresh = forecasts[ends] if scope == "all_cycles" else forecasts
-                published_error = float(np.abs(fresh - released).max())
-                if not protocol.get("refit_published", False) and not np.allclose(
-                    fresh, released, rtol=1e-6, atol=1e-4
-                ):
-                    raise ValueError(
-                        f"Released reference replay failed in {subset}: {published_error}"
-                    )
+                published_error, reference_check = check_released_endpoints(
+                    subset,
+                    fresh,
+                    json.loads(runtime)["device"],
+                    protocol.get("refit_published", False),
+                )
             pred.append(np.mean(forecasts, axis=1, dtype=np.float64))
         pred = np.stack(pred, axis=1)
         endpoint_pred = pred[ends] if scope == "all_cycles" else pred
@@ -249,6 +262,9 @@ def summarize(data, output, results, subsets, scope, replicates=10000, seed=2026
                     )
             metrics.extend(rows)
         proof[subset] = dict(
+            scope=scope,
+            inference=json.loads(runtime),
+            forecast_model_set=model_set_digest(file_hash, runtime, weight_hashes),
             engines=len(ids),
             observations=int(lengths.sum()),
             members_per_condition=len(study.DEFAULT_SEEDS),
@@ -259,23 +275,25 @@ def summarize(data, output, results, subsets, scope, replicates=10000, seed=2026
             additional_conditions=2,
             eval_caps=[120, 125, "raw"],
             max_abs_released_member_replay_error=published_error,
+            released_reference_check=reference_check,
         )
-    write_csv(results / "rmse.csv", metrics)
-    write_csv(results / "paired_differences.csv", comparisons)
-    write_csv(results / "endpoint_predictions.csv", endpoints)
-    write_csv(results / "endpoint_subgroups.csv", subgroups)
-    write_csv(results / "cap_interactions.csv", interactions)
-    write_json(
-        results / "verification.json",
+    publish_scores(
+        results,
+        {
+            "rmse.csv": metrics,
+            "paired_differences.csv": comparisons,
+            "endpoint_predictions.csv": endpoints,
+            "endpoint_subgroups.csv": subgroups,
+            "cap_interactions.csv": interactions,
+        },
         dict(
-            scope=scope,
             bootstrap_resamples=replicates,
             bootstrap_seed=seed,
             units_of_resampling="engines, paired across conditions",
             metric_units="cycles",
             prediction_clipping=False,
-            subsets=proof,
         ),
+        proof,
     )
 
 
