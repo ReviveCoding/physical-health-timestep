@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+/data/
+/my_training/
+/replay/
+/runs/replay/
+/runs/*/cache/
+/runs/*/.fit.lock

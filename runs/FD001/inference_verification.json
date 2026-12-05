@@ -1,0 +1,18 @@
+{
+  "member": {
+    "replayed_engine_predictions": 100,
+    "replayed_member_predictions": 3000,
+    "prefix_engine": 1,
+    "observed_steps": 15,
+    "same_pht_and_rul_after_future_suffix_changed": 30,
+    "checkpoint_contains_only_sensor_clock_and_rul_network": true
+  },
+  "shared": {
+    "replayed_engine_predictions": 100,
+    "replayed_member_predictions": 3000,
+    "prefix_engine": 1,
+    "observed_steps": 15,
+    "same_pht_and_rul_after_future_suffix_changed": 30,
+    "checkpoint_contains_only_sensor_clock_and_rul_network": true
+  }
+}

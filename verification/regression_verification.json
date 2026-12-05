@@ -1,0 +1,17 @@
+{
+  "cpu": {
+    "python": "3.12.16",
+    "torch": "2.8.0+cpu",
+    "collected": 20,
+    "passed": 19,
+    "skipped_no_cuda": 1
+  },
+  "cuda_capable_host": {
+    "python": "3.10.12",
+    "torch": "2.8.0+cu128",
+    "collected": 20,
+    "passed": 20,
+    "skipped": 0
+  },
+  "fd004_hardware_integration": "gpu_verification_fd004.json"
+}
