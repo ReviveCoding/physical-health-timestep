@@ -228,6 +228,29 @@ class ScoreTableTests(unittest.TestCase):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_checkout_endpoint_scores_and_prediction_integrity(self):
+        source = Path(verifier.__file__).parent
+        result = verifier.verify_endpoints(source)
+        self.assertEqual(sum(r["engines"] for r in result.values()), 707)
+        self.assertEqual(
+            sum(r["verified_endpoint_RMSEs"] for r in result.values()), 156
+        )
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name in ("rmse.csv", "PHT_Timestep_RUL_Endpoint_RMSE.csv"):
+                (directory / name).write_bytes((source / name).read_bytes())
+            name = "endpoint_predictions.csv"
+            with (source / name).open(encoding="utf-8-sig", newline="") as file:
+                rows = list(csv.DictReader(file))
+            arm = "pht-f120-h120"
+            first = {**rows[0], arm: str(float(rows[0][arm]) + 100)}
+            (directory / name).write_bytes(csv_bytes([first, *rows[1:]]))
+            with self.assertRaises(AssertionError):
+                verifier.verify_endpoints(directory)
+            (directory / name).write_bytes(csv_bytes([*rows, rows[0]]))
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                verifier.verify_endpoints(directory)
+
     def test_headline_and_full_subset_grid(self):
         arms = sorted(verifier.ARMS)
         long = [

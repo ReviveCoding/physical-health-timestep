@@ -2,6 +2,22 @@
 
 A single PHT fits one F, one G and one H and predicts one remaining useful life (RUL) per engine history. The reference fraction defaults to 40% and the RUL cap to 120 cycles. The four-subset benchmarks below use a separate ensemble of 30 models trained with seeds 7 through 36.
 
+Engines at the same recorded cycle can differ in initial wear and operating history. PHT places their observations on a common time axis learned from completed engine runs. [Project overview](README.md) · [Research paper](https://doi.org/10.1016/j.ress.2022.108717) · [Release](https://github.com/ReviveCoding/physical-health-timestep/releases/tag/v0.1.0)
+
+## Run the FD001 checkpoint
+
+Save the seed-7 checkpoint ZIP in the repository root. The data preparation script downloads the 11.85 MiB NASA archive and extracts the 5.48 MiB FD001 subset. [FD001 checkpoint](https://github.com/ReviveCoding/physical-health-timestep/releases/download/v0.1.0/pht-FD001-single-seed7.zip)
+
+```bash
+python -m pip install -r requirements.txt
+python prepare_data.py data --subsets FD001
+python -m zipfile -e pht-FD001-single-seed7.zip pretrained/fd001
+python predict.py pretrained/fd001/single.pt data/test_FD001.txt output/predictions.json --device cpu
+python score.py output/predictions.json data/RUL_FD001.txt output/scores.json
+```
+
+On the 100 FD001 test engines, the single model's endpoint RMSE is 10.4163 cycles with labels capped at 120 and 12.5225 against the original labels. The 30-model ensemble scores 9.5913 with the 120-cycle cap.
+
 ## RUL cap in the original paper
 
 Figure 9 (p. 8) compares initial RUL values of 115, 120, 125 and 130 cycles at a 40% reference fraction. The plotted minima for FD001 through FD004 are 115, 115, 120 and 115, respectively. For the comparison with published methods, Section 4.3.3 (p. 9) adopts 120 cycles. This implementation uses 120 for that comparison and carries the FD001 epoch count, reference fraction and cap over to the other subsets without tuning on their test errors. [Bae and Xi (2022)](https://doi.org/10.1016/j.ress.2022.108717)
@@ -60,7 +76,7 @@ Single checkpoints trained on the same data with matching settings and different
 | Training time alignment | Final PHT and recorded cycles for one engine | At time t, PHT(t) = PHT(last) − [LT(last) − LT(t)]. In an ensemble, `member` uses each seed's own endpoint estimate. `shared` averages the 30 F estimates per engine. |
 | G, sensor clock | History of sensors and operating settings | Predict the aligned training PHT at each observation. |
 | H, RUL predictor | Sensor and operating history plus the aligned training PHT | Predict min(failure cycle − current cycle, 120) at each observation across all training engines. |
-| New engine | Sensors, operating settings and cycles observed through the prediction time | G estimates the endpoint of the observed prefix. Align that history, then pass the observations and PHT to H. The benchmark averages 30 members' endpoint RUL outputs. |
+| New engine | Sensors, operating settings and cycles observed through the prediction time | G estimates the final PHT for that prefix. Align its timeline and pass it with the observations to H. H's final output is the current RUL. An optional ensemble averages the members' RUL predictions. |
 
 Training uses known RUL as an input to F and as the target for H. G learns from the PHT derived from labeled training runs. On test engines, `score.py` reads the official endpoint RUL only after predictions have been saved. Use `predict.py --observed-steps` to predict at an earlier point. G estimates a new anchor from that prefix.
 
@@ -96,6 +112,6 @@ For `run_cmapss.py --evaluate-only`, explicit `--epochs`, `--members` and `--see
 
 ## Verification and outputs
 
-The CPU benchmark replay reproduced 42,420 per-engine, per-seed endpoint RUL outputs across four subsets. Changing observations after the cutoff left each prefix prediction unchanged. A CUDA check used PyTorch 2.8.0+cu128 on an RTX 4090 Laptop GPU, five FD004 training engines, two test engines, two seeds and two epochs per stage. It covered F/G/H training, inference with both ensemble modes and loading the checkpoints on CPU. The largest CPU/GPU difference across the sampled PHT and RUL outputs was 0.000816 cycles. The original device check passed 20 tests on the CUDA host. On the CPU-only host, 19 passed and one GPU test was skipped. [Verification records](verification/)
+The CPU benchmark replay reproduced 42,420 per-engine, per-seed endpoint RUL outputs across four subsets. Changing observations after a prediction cutoff left that prefix's PHT and RUL unchanged. The CUDA check used PyTorch 2.8.0+cu128 on an RTX 4090 Laptop GPU with five FD004 training engines, two test engines, two seeds and two epochs per stage. It covered F/G/H training, inference with both ensemble modes and CPU checkpoint loading. The maximum CPU/GPU PHT or RUL difference for the sampled outputs was 0.000816 cycles. All 39 regression tests passed on the CUDA host at the v0.1.0 release. [Verification records](verification/) · [Current CI](https://github.com/ReviveCoding/physical-health-timestep/actions/workflows/tests.yml)
 
 Each subset in `runs/` contains the two ensemble checkpoints, fit settings, seed-specific training PHTs, per-engine predictions by seed, capped and raw scores, and verification records. The deployed checkpoints contain G and H weights, normalization statistics and seeds. The repository also includes training code for all three stages and the data preparation script. `SHA256.json` lists file digests.

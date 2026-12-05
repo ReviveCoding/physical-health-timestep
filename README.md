@@ -1,48 +1,78 @@
 # Physical Health Timestep (PHT)
 
-PyTorch implementation of the three-stage LSTM for remaining useful life (RUL) estimation described by Jinwoo Bae and Zhimin Xi. During training, completed engine histories and their RUL labels provide PHT targets. At inference, each model estimates PHT and RUL from the engine's observed sensor history. [Research paper](https://doi.org/10.1016/j.ress.2022.108717)
+Two engines at the same recorded cycle can be at different stages of degradation. Physical Health Timestep learns a common time axis from completed engine histories and uses it to estimate remaining useful life (RUL) from the observations available on a new engine. This PyTorch implementation of Bae and Xi’s three-stage LSTM runs on CPU or CUDA.
 
-## Train a single PHT
+[Paper](https://doi.org/10.1016/j.ress.2022.108717) · [Model and benchmark guide](MODEL.md) · [Pretrained model](https://github.com/ReviveCoding/physical-health-timestep/releases/tag/v0.1.0) · [Test runs](https://github.com/ReviveCoding/physical-health-timestep/actions/workflows/tests.yml)
 
-The default fit trains one F, one G and one H. F learns from the longest 40% of completed training engines. The default RUL cap is 120 cycles. Both settings can be changed per run. G estimates PHT from the sensor history available at the prediction time.
+## Reproduce a prediction
+
+The FD001 release contains a single PHT trained with seed 7. To reproduce its score, save the checkpoint ZIP in the repository root and run the following commands with Python 3.12. The data helper downloads the 11.85 MiB NASA C-MAPSS archive and extracts the 5.48 MiB FD001 subset. [Download the FD001 checkpoint](https://github.com/ReviveCoding/physical-health-timestep/releases/download/v0.1.0/pht-FD001-single-seed7.zip)
 
 ```bash
 python -m pip install -r requirements.txt
-python prepare_data.py data
-python train.py data/train_FD001.txt my_single --device auto
-python run_cmapss.py data my_runs --subsets FD002 --reference-fraction 0.50 --rul-cap 125
-python run_cmapss.py data my_uncapped --subsets FD002 --rul-cap none
+python prepare_data.py data --subsets FD001
+python -m zipfile -e pht-FD001-single-seed7.zip pretrained/fd001
+python predict.py pretrained/fd001/single.pt data/test_FD001.txt output/predictions.json --device cpu
+python score.py output/predictions.json data/RUL_FD001.txt output/scores.json
 ```
 
-The standalone checkpoint is `single.pt`. In Python, use `fit_pht(units, config=FitConfig(reference_fraction=0.5, rul_cap=125), seed=7)`. A seed passed to the Python API runs in an isolated random stream. Omitting it uses the caller’s stream. Training commands default to seed 7. Run `python train.py --help` for the complete configuration.
+Across the 100 test engines, the endpoint RMSE is 10.4163 cycles with the evaluation RUL capped at 120 and 12.5225 cycles against the original labels. Both scores use the same predictions.
 
-## Optional deep ensemble
+## How PHT works
 
-`ensemble.py` combines independently seeded PHTs. The external trainer defaults to 30 seeds and member-specific training PHTs. The optional `shared` mode averages training PHT anchors across seeds before fitting G and H.
+| Stage | What the network learns | How its output is used |
+| --- | --- | --- |
+| F · Reference clock | Predict the recorded cycle from sensor measurements, operating settings and known RUL on the longest-lived training engines. | Apply F to the full history of every training engine. Its final PHT anchors that engine’s timeline. |
+| G · Sensor clock | Predict the aligned training PHT from sensors and operating settings. | For a new engine, estimate its PHT at the last observation available at prediction time. |
+| H · RUL predictor | Predict RUL from sensors, operating settings and the aligned PHT. | Use the timeline anchored by G to predict the new engine’s remaining cycles. |
+
+Alignment preserves elapsed time. If G places cycle 80 at PHT 95, cycle 70 on that same observed history receives PHT 85. Official test RUL labels enter only at scoring. [Model implementation](pht.py)
+
+## Train a model
+
+The default trains one F, one G and one H for 360 epochs each. F uses the longest 40% of completed training engines as its reference set. The RUL cap defaults to 120 cycles. The command below writes the single checkpoint, predictions and scores under `my_runs/FD001/`.
 
 ```bash
-python train_ensemble.py data/train_FD001.txt my_ensemble --members 30 --seed-start 7
-python run_cmapss.py data ensemble_runs --subsets FD002 --ensemble --members 30 --reference-fraction 0.50
+python run_cmapss.py data my_runs --subsets FD001 --device auto
 ```
 
-To combine existing single checkpoints trained with the same data and configuration, run the following commands.
+Use `--reference-fraction 0.50` for a 50% reference set, `--rul-cap 125` for a different cap, or `--rul-cap none` for the original RUL labels. The Python API takes the same settings through `FitConfig`. [Configuration and defaults](pht_config.py)
+
+Deep ensembling is optional. To train 30 independently seeded PHTs, run the external trainer. To combine existing single-model checkpoints trained with the same data and settings, run the second command with their paths.
 
 ```bash
+python train_ensemble.py data/train_FD001.txt ensemble_fd001 --members 30 --seed-start 7
 python ensemble.py combined.pt seed7/single.pt seed8/single.pt
-python predict.py combined.pt data/test_FD001.txt predictions.json
 ```
 
-The repository includes historical 30-member ensembles for all four subsets. They used 360 epochs per stage and a 120-cycle RUL cap. The FD001 single model at seed 7 gives endpoint RMSE 10.4163. Averaging the 30 member-specific models gives 9.5913. [Benchmark results](PHT_CMAPSS_RMSE.csv) · [Training settings](MODEL.md#training-hyperparameters)
+## C-MAPSS results
 
-## Reproduce the results
+The table compares the time input to the final LSTM. All three columns include sensors and operating settings. For each engine, we averaged the 30 models’ predictions before scoring the last observed cycle. The training and evaluation RUL cap was 120 and the reference fraction was 40%. Lower RMSE is better.
 
-After preparing the data with Python 3.10 or later, run these commands from the repository root.
+| Subset | Test engines | No time input | Recorded cycle | PHT |
+| --- | ---: | ---: | ---: | ---: |
+| FD001 | 100 | 9.9186 | 9.8550 | 9.5913 |
+| FD002 | 259 | 10.8057 | 10.5201 | 11.3746 |
+| FD003 | 100 | 8.6359 | 8.5482 | 9.4007 |
+| FD004 | 248 | 13.8209 | 13.4090 | 14.3244 |
+
+PHT gave the lowest RMSE on FD001. The recorded cycle gave the lowest RMSE on FD002, FD003 and FD004. The FD004 PHT control was refitted for this comparison. The earlier FD004 ensemble shipped in `runs/` scored 14.4473. [Comparison results](comparison_results/PHT_Timestep_RUL_Endpoint_RMSE.csv) · [Bundled checkpoint scores](PHT_CMAPSS_RMSE.csv)
+
+Recalculate all 156 endpoint RMSEs from the per-engine predictions in this repository. This check covers 13 training conditions, four subsets and three evaluation label policies.
 
 ```bash
+python -m pip install "numpy>=1.24"
+python comparison_results/verify_results.py
+```
+
+To replay the bundled 30-model checkpoints, run the following commands. The extracted data for all four subsets occupies 42.83 MiB. [Experiment design](ABLATIONS.md) · [Detailed comparison](comparison_results/README.md)
+
+```bash
+python prepare_data.py data
 python run_cmapss.py data runs --subsets FD001 FD002 FD003 FD004 --evaluate-only --device cpu --results-dir replay
 python verify_benchmark.py data runs
 ```
 
-The NASA archive is 11.85 MiB. The extracted data for all four subsets occupies 42.83 MiB. To train a new ensemble on an NVIDIA GPU, install the CUDA build of PyTorch, then select the device with `--device cuda:0`. [Installation and training commands](MODEL.md#running-the-model)
+## Citation
 
-[Timestep and RUL cap experiment design](ABLATIONS.md) · [Results on FD001 through FD004](comparison_results/README.md)
+Jinwoo Bae and Zhimin Xi (2022). “Learning of physical health timestep using the LSTM network for remaining useful life estimation.” Reliability Engineering & System Safety, 226, 108717. [DOI](https://doi.org/10.1016/j.ress.2022.108717) · [Citation metadata](CITATION.cff)

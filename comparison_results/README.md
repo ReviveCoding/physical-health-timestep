@@ -75,7 +75,11 @@ Both models use raw training RUL as the input to F. Arrows show the effect of ca
 
 The study includes 275,730 individual seed predictions at test endpoints and 40,909,830 across all observed cycles. In 1,248 comparisons with independently truncated real histories, the largest difference from the all-cycle arrays was 0.000061 cycles. Recalculation covered all 468 RMSEs across the 52 training conditions, three evaluation label policies and three aggregation scopes.
 
-With NumPy installed, run `python verify_results.py PHT_Timestep_RUL_Results.zip` from the extracted results archive. The verifier checks that all four subsets, 13 conditions and three scopes are present. It recalculates 468 detailed RMSEs and checks the 156 endpoint summary values. Add `--official-data data` to verify label-file hashes and per-engine truth.
+From the repository root, recalculate all 156 endpoint RMSEs from the per-engine CSV and compare them with both result tables. Add `--official-data data` to check the NASA label-file hashes and each engine's endpoint label.
 
-The results archive's `experiment_code/` contains training, inference and scoring code and the four 120/120 controls. In that directory, run `python -m pip install -r requirements-ablation.txt` and `python prepare_data.py data`. The NASA data occupies 11.85 MiB compressed and 42.83 MiB extracted. [Study commands](../ABLATIONS.md)
+```bash
+python -m pip install "numpy>=1.24"
+python comparison_results/verify_results.py
+```
 
+To check the original all-cycle arrays, run `python comparison_results/verify_results.py PHT_Timestep_RUL_Results.zip` from the repository root. This checks all 468 RMSEs and the summary table's 156 endpoint values. [Study commands](../ABLATIONS.md) · [Per-engine endpoint predictions](endpoint_predictions.csv)

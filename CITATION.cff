@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "Please cite the original PHT paper when using this implementation."
+title: "Physical Health Timestep (PHT)"
+type: software
+authors:
+  - given-names: Jinwoo
+    family-names: Bae
+repository-code: "https://github.com/ReviveCoding/physical-health-timestep"
+preferred-citation:
+  type: article
+  title: "Learning of physical health timestep using the LSTM network for remaining useful life estimation"
+  authors:
+    - given-names: Jinwoo
+      family-names: Bae
+    - given-names: Zhimin
+      family-names: Xi
+  journal: "Reliability Engineering & System Safety"
+  year: 2022
+  volume: 226
+  start: "108717"
+  doi: "10.1016/j.ress.2022.108717"
