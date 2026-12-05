@@ -1,6 +1,6 @@
 # C-MAPSS model and training guide
 
-FD001 through FD004 use a 120-cycle cap for training and evaluation labels. Each subset is fitted separately for 360 epochs per stage with 30 seeds (7 through 36). The FD001 ensemble reuses the earlier checkpoint. The other three ensembles were fitted for this benchmark.
+A single PHT fits one F, one G and one H and predicts one remaining useful life (RUL) per engine history. The reference fraction defaults to 40% and the RUL cap to 120 cycles. The four-subset benchmarks below use a separate ensemble of 30 models trained with seeds 7 through 36.
 
 ## RUL cap in the original paper
 
@@ -30,6 +30,28 @@ Table 5 of the paper reports PHT RMSEs of 9.75, 12.90, 12.16 and 23.10 for FD001
 
 Following Section 4.3.2, FD001 and FD003 use operating settings OS1 and OS2 and sensors 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 17, 20 and 21. FD002 and FD004 use all three operating settings and all 21 sensors. Engine ID groups records and cycle gives the observation time. The three text files per subset total 42.83 MiB across all four subsets, including 37.35 MiB for FD002 through FD004. `prepare_data.py` checks the SHA-256 digest of the 11.85 MiB archive. File sizes and digests are in [the dataset manifest](dataset_manifest.json). [NASA PCoE data](https://zenodo.org/records/15346912)
 
+## Training hyperparameters
+
+`FitConfig`, the single-model trainer and the ensemble trainer share the following defaults. The checkpoint and `fit.json` record the settings for each fit. Evaluation checks any explicit overrides against the stored configuration.
+
+| Setting | Default | Command-line option |
+|---|---|---|
+| Reference fraction | 0.40 | `--reference-fraction` |
+| Training and evaluation RUL cap | 120 cycles | `--rul-cap` (`none` for uncapped labels) |
+| Epochs per stage | 360 each | `--epochs`, or `--epochs-f`, `--epochs-g`, `--epochs-h` |
+| Engines per batch, learning rate | 16, 0.003 | `--batch-size`, `--lr` |
+| LSTM layers, hidden dimension | 1, 35 | `--num-layers`, `--hidden-size` |
+| Hidden linear layer width, dropout | 50, 0.5 | `--head-size`, `--dropout` |
+| Dropout between LSTM layers | 0 | `--lstm-dropout` (two or more layers) |
+| Optimizer | Adam | `--optimizer adam` or `adamw` |
+| Adam β₁, β₂, ε, weight decay | 0.9, 0.999, 1e-8, 0 | `--beta1`, `--beta2`, `--eps`, `--weight-decay` |
+| Training seed | 7 | `--seed` |
+| Ensemble size, first seed | 30, 7 | `--members`, `--seed-start` |
+
+The cap applies to the known RUL supplied to F and the target used by H. G's PHT targets and the model predictions retain their full range. Each unidirectional network uses its own training-set normalization and minimizes standardized MSE over observed timesteps.
+
+Single checkpoints trained on the same data with matching settings and different seeds can be combined with `python ensemble.py combined.pt seed7/single.pt seed8/single.pt`. Load the resulting checkpoint with `predict.py`.
+
 ## Training and inference
 
 | Stage | Input | Target or output |
@@ -42,7 +64,7 @@ Following Section 4.3.2, FD001 and FD003 use operating settings OS1 and OS2 and 
 
 Training uses known RUL as an input to F and as the target for H. G learns from the PHT derived from labeled training runs. On test engines, `score.py` reads the official endpoint RUL only after predictions have been saved. Use `predict.py --observed-steps` to predict at an earlier point. G estimates a new anchor from that prefix.
 
-Each stage has one unidirectional LSTM with 35 hidden units, a 50-unit linear layer, dropout of 0.5 and one linear output. Adam uses a learning rate of 0.003, β₁ = 0.9, β₂ = 0.999, ε = 1e-8 and zero weight decay. Each epoch shuffles full engine histories in batches of 16. Right padding is excluded from standardized MSE. Each stage fits input minima and ranges and the target mean and population standard deviation on its own training data. Constant inputs use a scale of 1. Training and weights use float32. Ensemble predictions are averaged at higher precision. The benchmark rounds the 40% reference count down and breaks ties in observed duration by engine ID as a string.
+Each stage has one unidirectional LSTM with 35 hidden units, a 50-unit linear layer, dropout of 0.5 and one linear output. Adam uses a learning rate of 0.003, β₁ = 0.9, β₂ = 0.999, ε = 1e-8 and zero weight decay. Each epoch shuffles full engine histories in batches of 16. Right padding is excluded from standardized MSE. Each stage fits input minima and ranges and the target mean and population standard deviation on its own training data. Constant inputs use a scale of 1. Training and weights use float32. Ensemble predictions are averaged at higher precision. The reference count is the floor of the fraction times the number of training engines, with a minimum of one. Ties in observed duration are broken by engine ID as a string.
 
 ## Running the model
 
@@ -52,10 +74,12 @@ Run these commands from the repository root using Python 3.10 or later and PyTor
 python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
 python -m pip install -r requirements.txt
 python prepare_data.py data
-python run_cmapss.py data my_training --subsets FD002 FD003 FD004 --device cuda:0
+python run_cmapss.py data my_training --subsets FD001 FD002 FD003 FD004 --device cuda:0
+python run_cmapss.py data fd002_50 --subsets FD002 --reference-fraction 0.50 --rul-cap 125
+python train_ensemble.py data/train_FD002.txt fd002_ensemble --reference-fraction 0.50 --members 30 --device cuda:0
 ```
 
-Run CPU workers with `--device cpu --workers 3`. `--device auto` selects an available CUDA device or falls back to CPU. An explicit unavailable CUDA device raises an error. Use one training worker per GPU. Restart the same command to reuse completed stages and seeds. Use a new output directory when changing training data, device, seeds or caps. The Figure 9 sensitivity runs use `--rul-cap` values of 115, 120, 125 and 130 in separate directories. The benchmark default is 120. Replay checks an explicit cap against the checkpoint.
+A default fit writes `single.pt` and reuses a completed checkpoint with the same settings. The external ensemble trainer can resume completed seeds and stages. Use `--device cpu --workers 3` to train seeds in parallel on CPU or one worker per GPU. `--device auto` selects an available CUDA device or falls back to CPU. An explicit unavailable CUDA device raises an error. Use a separate output directory when changing training data, device, seeds or the cap. To repeat the Figure 9 sensitivity study, set `--rul-cap` to 115, 120, 125 or 130 in separate directories. The benchmark default is 120. Replay checks an explicit cap against the checkpoint.
 
 Replay the four released ensembles or predict from a partial engine history with these commands.
 

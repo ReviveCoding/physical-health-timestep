@@ -7,6 +7,7 @@ from pathlib import Path
 from statistics import fmean
 
 from cmapss import select_subset
+from pht_config import cap_label
 from storage import write_json
 
 
@@ -25,8 +26,27 @@ def score_predictions(record, truth):
     rows = sorted(record["engines"], key=lambda r: r["engine_id"])
     if [row["engine_id"] for row in rows] != list(range(1, len(truth) + 1)):
         raise ValueError("Engine IDs and official endpoint label rows do not match.")
-    seeds, cap = record["seeds"], record["rul_cap"]
-    if not seeds or len(set(seeds)) != len(seeds) or not isfinite(cap) or cap <= 0:
+    cap = record["rul_cap"]
+    if cap is not None and (not isfinite(cap) or cap <= 0):
+        raise ValueError("Invalid RUL cap.")
+    capped = truth if cap is None else [min(t, cap) for t in truth]
+    above = 0 if cap is None else sum(t > cap for t in truth)
+    if record["mode"] == "single":
+        values = [r["rul"] for r in rows]
+        if not all(map(isfinite, values)):
+            raise ValueError("Invalid single PHT prediction.")
+        return dict(
+            mode="single",
+            fit_id=record["fit_id"],
+            seed=record["seed"],
+            engine_count=len(rows),
+            rul_cap=cap,
+            labels_above_cap=above,
+            primary_capped_rmse=rmse(values, capped),
+            secondary_raw_rmse=rmse(values, truth),
+        )
+    seeds = record["seeds"]
+    if not seeds or len(set(seeds)) != len(seeds):
         raise ValueError("Invalid ensemble seeds or RUL cap.")
     means = []
     for row in rows:
@@ -39,7 +59,6 @@ def score_predictions(record, truth):
                 "Reported ensemble prediction differs from per-member mean."
             )
         means.append(mean)
-    capped = [min(t, cap) for t in truth]
     per_seed = []
     for i, seed in enumerate(seeds):
         guesses = [row["member_rul"][i] for row in rows]
@@ -56,7 +75,7 @@ def score_predictions(record, truth):
         "engine_count": len(rows),
         "ensemble_size": len(seeds),
         "rul_cap": cap,
-        "labels_above_cap": sum(t > cap for t in truth),
+        "labels_above_cap": above,
         "primary_capped_rmse": rmse(means, capped),
         "secondary_raw_rmse": rmse(means, truth),
         "per_seed": per_seed,
@@ -90,6 +109,6 @@ if __name__ == "__main__":
     a = p.parse_args()
     result = score_file(a.predictions, a.labels, a.output)
     print(
-        f"Primary RMSE (RUL cap {result['rul_cap']:g}): {result['primary_capped_rmse']:.6f}"
+        f"Primary RMSE (RUL cap {cap_label(result['rul_cap'])}): {result['primary_capped_rmse']:.6f}"
     )
     print(f"Raw-label RMSE: {result['secondary_raw_rmse']:.6f}")

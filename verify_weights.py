@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 import torch
-from checkpoints import load_ensemble
+
+from checkpoints import load_model
 from fd001 import read_histories
 from predict import predict_file
 from storage import write_json
@@ -17,7 +18,14 @@ def verify_weights(models, results, observations):
     torch.set_num_threads(1)
     report = {}
     with tempfile.TemporaryDirectory() as tmp:
-        for mode in ("member", "shared"):
+        modes = [
+            mode
+            for mode in ("single", "member", "shared")
+            if (models / (mode + ".pt")).is_file()
+        ]
+        if not modes:
+            raise ValueError("No PHT checkpoints to verify.")
+        for mode in modes:
             model_file = models / (mode + ".pt")
             saved = json.loads((results / f"predictions_{mode}.json").read_text())
             device = saved.get("inference_device", "cpu")
@@ -28,7 +36,7 @@ def verify_weights(models, results, observations):
                 raise ValueError(
                     f"Saved predictions could not be reproduced from {model_file}."
                 )
-            net, meta = load_ensemble(model_file, device=device)
+            net, meta = load_model(model_file, device=device)
             engine = min(r["engine_id"] for r in saved["engines"])
             t, x = read_histories(
                 observations, subset=meta["subset"], engine_id=engine
@@ -38,8 +46,15 @@ def verify_weights(models, results, observations):
             k = max(1, len(t) // 2)
             changed = x.clone()
             changed[k:] = float("nan")
-            a = net.member_outputs(t[:k], x[:k])
-            b = net.member_outputs(t, changed, k)
+            if mode == "single":
+                with torch.inference_mode():
+                    a = [net(t[:k], x[:k])]
+                    b = [net(t, changed, observed_steps=k)]
+                networks = [net]
+            else:
+                a = net.member_outputs(t[:k], x[:k])
+                b = net.member_outputs(t, changed, k)
+                networks = net.members
             for aa, bb in zip(a, b, strict=True):
                 if not torch.equal(aa.pht, bb.pht) or not torch.equal(aa.rul, bb.rul):
                     raise ValueError(f"Future suffix changed an output in {mode}.")
@@ -52,20 +67,20 @@ def verify_weights(models, results, observations):
                 device=device,
             )
             file_row = prefix["engines"][0]
-            if file_row["last_observed_cycle"] != int(t[k - 1]) or file_row[
-                "member_rul"
-            ] != [v.rul.item() for v in a]:
+            values = [file_row["rul"]] if mode == "single" else file_row["member_rul"]
+            if file_row["last_observed_cycle"] != int(t[k - 1]) or values != [
+                v.rul.item() for v in a
+            ]:
                 raise ValueError("The file cutoff differs from explicit truncation.")
             report[mode] = {
                 "replayed_engine_predictions": len(saved["engines"]),
-                "replayed_member_predictions": len(saved["engines"])
-                * len(meta["seeds"]),
+                "replayed_member_predictions": len(saved["engines"]) * len(networks),
                 "prefix_engine": engine,
                 "observed_steps": k,
                 "same_pht_and_rul_after_future_suffix_changed": len(a),
                 "checkpoint_contains_only_sensor_clock_and_rul_network": all(
                     key.startswith(("sensor_clock.", "rul_network."))
-                    for model in net.members
+                    for model in networks
                     for key in model.state_dict()
                 ),
             }

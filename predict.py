@@ -1,17 +1,23 @@
 """Make causal C-MAPSS predictions from observed times and sensors."""
 
 import argparse
+from dataclasses import asdict
 from pathlib import Path
 from statistics import fmean
 
 import torch
-from checkpoints import LEGACY_FORMAT, load_ensemble
+
+from checkpoints import LEGACY_FORMAT, SINGLE_FORMAT, load_model
 from cmapss import select_subset
 from devices import resolve_device
 from fd001 import read_histories
+from pht_config import FitConfig, cap_label
 from storage import write_json
 
+_UNSPECIFIED = object()
 
+
+@torch.inference_mode()
 def predict_file(
     model_file,
     observations_file,
@@ -20,7 +26,7 @@ def predict_file(
     engine_id=None,
     observed_steps=None,
     device="cpu",
-    expected_rul_cap=None,
+    expected_rul_cap=_UNSPECIFIED,
     expected_fit=None,
 ):
     model_file, observations_file, output_file = map(
@@ -30,18 +36,23 @@ def predict_file(
         raise ValueError("Choose a prediction output different from the inputs.")
     torch.set_num_threads(1)
     device = resolve_device(device)
-    ensemble, meta = load_ensemble(model_file, device=device)
-    if expected_rul_cap is not None and expected_rul_cap != meta["config"]["rul_cap"]:
+    model, meta = load_model(model_file, device=device)
+    single = meta["format"] == SINGLE_FORMAT
+    seeds = [meta["seed"]] if single else meta["seeds"]
+    if (
+        expected_rul_cap is not _UNSPECIFIED
+        and expected_rul_cap != meta["config"]["rul_cap"]
+    ):
         raise ValueError(
-            f"Expected RUL cap {expected_rul_cap:g}, checkpoint uses {meta['config']['rul_cap']:g}."
+            f"Expected RUL cap {cap_label(expected_rul_cap)}, checkpoint uses {cap_label(meta['config']['rul_cap'])}."
         )
     if expected_fit:
         actual = dict(
-            epochs=meta["config"]["epochs"],
+            **asdict(FitConfig(**meta["config"])),
             mode=meta["mode"],
-            members=len(meta["seeds"]),
-            seed_start=meta["seeds"][0],
-            seeds=tuple(meta["seeds"]),
+            members=len(seeds),
+            seed_start=seeds[0],
+            seeds=tuple(seeds),
         )
         for field, expected in expected_fit.items():
             if actual[field] != expected:
@@ -57,7 +68,18 @@ def predict_file(
     )
     rows = []
     for engine, (time, x) in histories.items():
-        outputs = ensemble.member_outputs(time, x)
+        if single:
+            prediction = model(time, x)
+            rows.append(
+                dict(
+                    engine_id=engine,
+                    last_observed_cycle=int(time[-1]),
+                    rul=prediction.rul.item(),
+                    last_pht=prediction.pht[-1].item(),
+                )
+            )
+            continue
+        outputs = model.member_outputs(time, x)
         member_rul = [p.rul.item() for p in outputs]
         member_pht = [p.pht[-1].item() for p in outputs]
         rows.append(
@@ -76,7 +98,7 @@ def predict_file(
         "fit_id": meta["fit_id"],
         "model_sha256": meta["model_sha256"],
         "rul_cap": meta["config"]["rul_cap"],
-        "seeds": meta["seeds"],
+        **({"seed": meta["seed"]} if single else {"seeds": seeds}),
         "observation_scope": "file_endpoint" if observed_steps is None else "prefix",
         "engines": rows,
     }
@@ -107,4 +129,4 @@ if __name__ == "__main__":
         engine_id=a.engine,
         observed_steps=a.observed_steps,
     )
-    print(f"{len(result['engines'])} predictions from {len(result['seeds'])} members")
+    print(f"{len(result['engines'])} predictions ({result['mode']})")

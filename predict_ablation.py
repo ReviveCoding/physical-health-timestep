@@ -22,12 +22,15 @@ from pht import _SequenceRegressor, align_timeline
 from storage import atomic_write
 
 
-def regressor(state, device):
+def regressor(state, device, config=None):
+    config = study.CONFIG if config is None else config
     net = _SequenceRegressor(
         state["input_min"].numel(),
-        study.CONFIG.hidden_size,
-        study.CONFIG.head_size,
-        study.CONFIG.dropout,
+        config.hidden_size,
+        config.head_size,
+        config.dropout,
+        config.num_layers,
+        config.lstm_dropout,
     )
     net.load_state_dict(state, strict=True)
     return net.to(device).eval()
@@ -68,7 +71,7 @@ def model_states(output, subset, arm, backend):
     """Hash the exact CPU tensors that will be loaded, including fitted scales."""
     digest = hashlib.sha256()
     members = []
-    for seed in study.DEFAULT_SEEDS:
+    for seed in study.read_settings(output).seeds:
         head = study.load_member(output, subset, *arm, seed, backend)
         clock = None
         if arm[0] == "pht":
@@ -100,7 +103,8 @@ def forecast_metadata(subset, arm, scope, backend, test_sha256, weights_sha256):
     )
 
 
-def read_cached(path, expected, ids, lengths):
+def read_cached(path, expected, ids, lengths, seeds=None):
+    seeds = study.DEFAULT_SEEDS if seeds is None else seeds
     """Validate a complete blind forecast before either reusing it or scoring it."""
     with np.load(path, allow_pickle=False) as record:
         if any(str(record[k]) != str(v) for k, v in expected.items()):
@@ -109,7 +113,7 @@ def read_cached(path, expected, ids, lengths):
         if json.loads(runtime)["device"] != str(record["inference"]):
             raise ValueError(f"Inconsistent inference device in {path}.")
         if not (
-            np.array_equal(record["seeds"], study.DEFAULT_SEEDS)
+            np.array_equal(record["seeds"], seeds)
             and np.array_equal(record["engine_ids"], ids)
             and np.array_equal(record["lengths"], lengths)
         ):
@@ -117,7 +121,7 @@ def read_cached(path, expected, ids, lengths):
         values = record["forecasts"]
         rows = int(lengths.sum()) if expected["scope"] == "all_cycles" else len(ids)
         if (
-            values.shape != (rows, len(study.DEFAULT_SEEDS))
+            values.shape != (rows, len(seeds))
             or values.dtype != np.float32
             or not np.isfinite(values).all()
             or hashlib.sha256(values.tobytes()).hexdigest()
@@ -139,6 +143,7 @@ CACHE_ERRORS = (
 
 
 def predict_arm(data, output, subset, arm, backend, prediction_device, scope):
+    settings = study.read_settings(output)
     path = output_path(output, subset, arm, scope)
     device = resolve_device(prediction_device)
     observations_file = study.checked_data(data, subset, "test")
@@ -161,19 +166,23 @@ def predict_arm(data, output, subset, arm, backend, prediction_device, scope):
     )
     if path.exists():
         try:
-            read_cached(path, metadata, ids, lengths)
+            read_cached(path, metadata, ids, lengths, settings.seeds)
         except CACHE_ERRORS:
             pass  # Legacy, stale or incomplete. Publish the replacement only after inference succeeds.
         else:
             return path
     histories = [(t.to(device), x.to(device)) for t, x in hists.values()]
     predictions = np.empty(
-        (int(lengths.sum()) if all_cycles else len(ids), len(study.DEFAULT_SEEDS)),
+        (int(lengths.sum()) if all_cycles else len(ids), len(settings.seeds)),
         np.float32,
     )
     for column, (head_state, clock_state) in enumerate(members):
-        head = regressor(head_state, device)
-        clock = regressor(clock_state, device) if clock_state is not None else None
+        head = regressor(head_state, device, settings.config)
+        clock = (
+            regressor(clock_state, device, settings.config)
+            if clock_state is not None
+            else None
+        )
         values = [forecast(t, x, arm[0], clock, head, all_cycles) for t, x in histories]
         predictions[:, column] = torch.cat(values).cpu().numpy()
     if not np.isfinite(predictions).all():
@@ -183,7 +192,7 @@ def predict_arm(data, output, subset, arm, backend, prediction_device, scope):
         lambda stream: np.savez_compressed(
             stream,
             **metadata,
-            seeds=study.DEFAULT_SEEDS,
+            seeds=settings.seeds,
             engine_ids=ids,
             lengths=lengths,
             forecasts=predictions,
@@ -195,6 +204,7 @@ def predict_arm(data, output, subset, arm, backend, prediction_device, scope):
 
 def main():
     from concurrent.futures import ProcessPoolExecutor, as_completed
+
     from filelock import FileLock
 
     p = argparse.ArgumentParser(description=__doc__)
@@ -204,15 +214,16 @@ def main():
     p.add_argument("--device", default="cpu")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--scope", choices=("endpoints", "all_cycles"), default="endpoints")
-    p.add_argument(
-        "--arms", nargs="+", choices=[study.arm_name(*a) for a in study.conditions()]
-    )
+    p.add_argument("--arms", nargs="+", help="Condition names from this run’s cap grid")
     a = p.parse_args()
     device = resolve_device(a.device)
     if a.workers < 1 or (device.type == "cuda" and a.workers != 1):
         p.error("Specify positive workers or one CUDA worker.")
     torch.set_num_threads(1)
     protocol = json.loads((a.output / "protocol.json").read_text())
+    arms = study.conditions(study.StudySettings.from_record(protocol).caps)
+    if a.arms and not set(a.arms) <= {study.arm_name(*arm) for arm in arms}:
+        p.error("Unknown arm for this cap grid.")
     backend = protocol["backend"]["device"]
     if protocol["protocol"] != study.PROTOCOL:
         raise ValueError("Incompatible training protocol.")
@@ -220,7 +231,7 @@ def main():
         jobs = [
             (a.data, a.output, subset, arm, backend, str(device), a.scope)
             for subset in dict.fromkeys(a.subsets)
-            for arm in study.conditions()
+            for arm in arms
             if (not a.arms or study.arm_name(*arm) in a.arms)
         ]
         if a.workers == 1:

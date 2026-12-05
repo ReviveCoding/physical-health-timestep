@@ -2,6 +2,8 @@
 
 This study varies the final RUL predictor's time input and the stage at which a cap is applied. FD001, FD002, FD003 and FD004 are fitted separately. Completed histories and known RUL are available during training. Each test prediction uses only operating settings, sensors and cycles observed up to that point.
 
+Use `train.py` for a single model and `run_ablation.py` for the 13-condition study. The table gives the released settings. A new run can change `--reference-fraction`, `--rul-cap`, `--comparison-cap`, `--members`, `--seed-start` and the fit options. Prediction, scoring and export use the same `protocol.json`. For example, `--reference-fraction 0.5 --rul-cap 115 --comparison-cap 130 --members 1` compares uncapped labels with two integer caps (115 and 130 cycles) using one seed and a 50% reference set.
+
 ## Training conditions
 
 | Final inputs | RUL supplied to F | Training target for H | Conditions |

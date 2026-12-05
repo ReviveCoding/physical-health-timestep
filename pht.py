@@ -5,16 +5,17 @@ accept only the sensor history and its labeled operating times up to a cutoff.
 """
 
 from collections.abc import Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
-from math import isfinite
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import NamedTuple
 
 import torch
-from cmapss import PAPER_RUL_CAP
-from devices import resolve_device
 from torch import Tensor, nn
 from torch.nn.utils.rnn import pad_sequence
+
+from devices import resolve_device
+from pht_config import DEFAULT_CONFIG, FitConfig, validate_seed
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ def reference_units(
     """Longest observed durations first. Break ties by unit ID."""
     if not units or not 0 < fraction <= 1:
         raise ValueError("Supply training units and a reference fraction in (0, 1].")
-    count = max(1, int(len(units) * fraction))
+    count = max(1, int(Decimal(str(fraction)) * len(units)))
     ranked = sorted(units, key=lambda u: (-float(u.time[-1] - u.time[0]), u.unit_id))
     return ranked[:count]
 
@@ -65,9 +66,23 @@ def _observations(time: Tensor, sensors: Tensor, like: Tensor) -> tuple[Tensor, 
 
 
 class _SequenceRegressor(nn.Module):
-    def __init__(self, features: int, hidden_size: int, head_size: int, dropout: float):
+    def __init__(
+        self,
+        features: int,
+        hidden_size: int,
+        head_size: int,
+        dropout: float,
+        num_layers: int = 1,
+        lstm_dropout: float = 0.0,
+    ):
         super().__init__()
-        self.lstm = nn.LSTM(features, hidden_size, batch_first=True)
+        self.lstm = nn.LSTM(
+            features,
+            hidden_size,
+            num_layers=num_layers,
+            dropout=lstm_dropout,
+            batch_first=True,
+        )
         self.head = nn.Sequential(
             nn.Linear(hidden_size, head_size),
             nn.Dropout(dropout),
@@ -93,49 +108,35 @@ class _SequenceRegressor(nn.Module):
         return self.head(h).squeeze(-1) * self.target_scale + self.target_mean
 
 
-@dataclass(frozen=True)
-class FitConfig:
-    epochs: int = 360
-    batch_size: int = 16
-    lr: float = 0.003
-    reference_fraction: float = 0.4
-    rul_cap: float = PAPER_RUL_CAP
-    hidden_size: int = 35
-    head_size: int = 50
-    dropout: float = 0.5
-
-    def __post_init__(self):
-        object.__setattr__(self, "rul_cap", float(self.rul_cap))
-        if min(self.epochs, self.batch_size, self.hidden_size, self.head_size) < 1:
-            raise ValueError("Epochs, batch size and layer widths must be positive.")
-        if not (0 < self.reference_fraction <= 1 and 0 <= self.dropout < 1):
-            raise ValueError("Invalid reference fraction or dropout.")
-        if not all(isfinite(x) and x > 0 for x in (self.lr, self.rul_cap)):
-            raise ValueError("Learning rate and RUL cap must be finite and positive.")
-
-
-DEFAULT_CONFIG = FitConfig()
-DEFAULT_SEEDS = tuple(range(7, 37))
-MODES = ("member", "shared")
-
-
 class PHTPredictor(nn.Module):
     """Stages G and H. The inference interface accepts observation times and sensors only."""
 
     def __init__(self, features: int, config: FitConfig):
         super().__init__()
-        sizes = (config.hidden_size, config.head_size, config.dropout)
+        sizes = (
+            config.hidden_size,
+            config.head_size,
+            config.dropout,
+            config.num_layers,
+            config.lstm_dropout,
+        )
         self.sensor_clock = _SequenceRegressor(features, *sizes)
         self.rul_network = _SequenceRegressor(features + 1, *sizes)
 
     def _clock_from_history(self, time: Tensor, sensors: Tensor) -> Tensor:
         return align_timeline(time, self.sensor_clock(sensors)[-1])
 
-    def estimate_pht(self, time: Tensor, sensors: Tensor) -> Tensor:
+    def estimate_pht(
+        self, time: Tensor, sensors: Tensor, observed_steps: int | None = None
+    ) -> Tensor:
+        time, sensors = observation_prefix(time, sensors, observed_steps)
         time, sensors = _observations(time, sensors, self.sensor_clock.input_min)
         return self._clock_from_history(time, sensors)
 
-    def forward(self, time: Tensor, sensors: Tensor) -> Prediction:
+    def forward(
+        self, time: Tensor, sensors: Tensor, observed_steps: int | None = None
+    ) -> Prediction:
+        time, sensors = observation_prefix(time, sensors, observed_steps)
         time, sensors = _observations(time, sensors, self.sensor_clock.input_min)
         pht = self._clock_from_history(time, sensors)
         rul = self.rul_network(torch.column_stack((sensors, pht)))[-1]
@@ -143,21 +144,30 @@ class PHTPredictor(nn.Module):
 
 
 class PHTModel(PHTPredictor):
-    """Single-member model with all three networks and legacy state_dict keys."""
+    """One complete PHT with its training teacher and its two inference networks."""
 
     def __init__(
         self,
         features: int,
-        hidden_size: int = 35,
-        head_size: int = 50,
-        dropout: float = 0.5,
+        hidden_size: int = DEFAULT_CONFIG.hidden_size,
+        head_size: int = DEFAULT_CONFIG.head_size,
+        dropout: float = DEFAULT_CONFIG.dropout,
+        *,
+        num_layers: int = DEFAULT_CONFIG.num_layers,
+        lstm_dropout: float = DEFAULT_CONFIG.lstm_dropout,
     ):
         if features < 1:
             raise ValueError("The number of features must be positive.")
         config = FitConfig(
-            hidden_size=hidden_size, head_size=head_size, dropout=dropout
+            hidden_size=hidden_size,
+            head_size=head_size,
+            dropout=dropout,
+            num_layers=num_layers,
+            lstm_dropout=lstm_dropout,
         )
-        teacher = _SequenceRegressor(features + 1, hidden_size, head_size, dropout)
+        teacher = _SequenceRegressor(
+            features + 1, hidden_size, head_size, dropout, num_layers, lstm_dropout
+        )
         super().__init__(features, config)
         self.reference_clock = teacher
 
@@ -173,45 +183,6 @@ def observation_prefix(time: Tensor, sensors: Tensor, observed_steps: int | None
     return time[:observed_steps], sensors[:observed_steps]
 
 
-class PHTEnsemble(nn.Module):
-    """Each member feeds its own inferred PHT to its own RUL model."""
-
-    def __init__(self, members: Sequence[PHTPredictor]):
-        super().__init__()
-        if not members:
-            raise ValueError("Supply at least one trained member.")
-        self.members = nn.ModuleList(members)
-        self.eval()
-
-    @torch.inference_mode()
-    def member_outputs(
-        self, time: Tensor, sensors: Tensor, observed_steps: int | None = None
-    ):
-        t, x = observation_prefix(time, sensors, observed_steps)
-        return [member(t, x) for member in self.members]
-
-    @torch.inference_mode()
-    def estimate_pht(
-        self, time: Tensor, sensors: Tensor, observed_steps: int | None = None
-    ) -> Tensor:
-        t, x = observation_prefix(time, sensors, observed_steps)
-        return (
-            torch.stack([member.estimate_pht(t, x) for member in self.members])
-            .double()
-            .mean(0)
-        )
-
-    @torch.inference_mode()
-    def forward(
-        self, time: Tensor, sensors: Tensor, observed_steps: int | None = None
-    ) -> Prediction:
-        outputs = self.member_outputs(time, sensors, observed_steps)
-        return Prediction(
-            torch.stack([o.pht for o in outputs]).double().mean(0),
-            torch.stack([o.rul for o in outputs]).double().mean(),
-        )
-
-
 def _fit_stage(
     network: _SequenceRegressor,
     inputs: list[Tensor],
@@ -219,10 +190,20 @@ def _fit_stage(
     epochs: int,
     batch_size: int,
     lr: float,
+    config: FitConfig = DEFAULT_CONFIG,
 ) -> None:
     network.fit_scales(inputs, targets)
     network.train()
-    optimizer = torch.optim.Adam(network.parameters(), lr=lr)
+    optimizer_type = (
+        torch.optim.Adam if config.optimizer == "adam" else torch.optim.AdamW
+    )
+    optimizer = optimizer_type(
+        network.parameters(),
+        lr=lr,
+        betas=(config.beta1, config.beta2),
+        eps=config.eps,
+        weight_decay=config.weight_decay,
+    )
     for _ in range(epochs):
         for batch in torch.randperm(len(inputs)).split(batch_size):
             indices = batch.tolist()
@@ -265,14 +246,20 @@ def prepare_units(
                 unit.unit_id,
                 t.detach(),
                 x.detach(),
-                y.detach().clamp(max=config.rul_cap),
+                (y if config.rul_cap is None else y.clamp(max=config.rul_cap)).detach(),
             )
         )
     return result
 
 
 def _initialize_member(features: int, config: FitConfig):
-    sizes = (config.hidden_size, config.head_size, config.dropout)
+    sizes = (
+        config.hidden_size,
+        config.head_size,
+        config.dropout,
+        config.num_layers,
+        config.lstm_dropout,
+    )
     # Keep F, G, H initialization order identical to the verified three-stage model.
     teacher = _SequenceRegressor(features + 1, *sizes)
     return teacher, PHTPredictor(features, config)
@@ -285,9 +272,10 @@ def _fit_reference_layer(teacher, units, config):
         teacher,
         features,
         [u.time.to(u.sensors) for u in refs],
-        config.epochs,
+        config.stage_epochs("f"),
         config.batch_size,
         config.lr,
+        config,
     )
 
 
@@ -323,19 +311,16 @@ def fit_reference(units: Sequence[TrainingUnit], config: FitConfig, seed: int) -
     return record
 
 
-def mean_anchors(references: Sequence[dict]) -> Tensor:
-    return torch.stack([r["anchors"] for r in references]).double().mean(0).float()
-
-
 def _fit_deployment_layers(model, units, config, anchors):
     guides = [align_timeline(u.time, a) for u, a in zip(units, anchors, strict=True)]
     _fit_stage(
         model.sensor_clock,
         [u.sensors for u in units],
         guides,
-        config.epochs,
+        config.stage_epochs("g"),
         config.batch_size,
         config.lr,
+        config,
     )
     features = [
         torch.column_stack((u.sensors, g)) for u, g in zip(units, guides, strict=True)
@@ -344,9 +329,10 @@ def _fit_deployment_layers(model, units, config, anchors):
         model.rul_network,
         features,
         [u.rul for u in units],
-        config.epochs,
+        config.stage_epochs("h"),
         config.batch_size,
         config.lr,
+        config,
     )
 
 
@@ -366,64 +352,52 @@ def fit_predictor(
     return model.eval()
 
 
+def fit_single_prepared(runs, config, seed):
+    """Fit one F, G and H on prepared training units and return their training anchors."""
+    device = runs[0].sensors.device
+    if seed is not None:
+        validate_seed(seed)
+    with _seeded_member(seed, device) if seed is not None else nullcontext():
+        model = PHTModel(
+            runs[0].sensors.size(1),
+            config.hidden_size,
+            config.head_size,
+            config.dropout,
+            num_layers=config.num_layers,
+            lstm_dropout=config.lstm_dropout,
+        ).to(device)
+        _fit_reference_layer(model.reference_clock, runs, config)
+        anchors = _reference_endpoints(model.reference_clock, runs)
+        _fit_deployment_layers(model, runs, config, anchors)
+    return model.eval(), anchors
+
+
 def fit_pht(
     units: Sequence[TrainingUnit],
     *,
-    reference_fraction: float = 0.4,
-    epochs: int = 360,
-    batch_size: int = 16,
-    lr: float = 0.003,
-    hidden_size: int = 35,
-    head_size: int = 50,
-    dropout: float = 0.5,
-    device: str | torch.device = "cpu",
-    rul_cap: float = PAPER_RUL_CAP,
-) -> PHTModel:
-    """Fit one complete member from the caller's torch RNG, as in the original API."""
-    config = FitConfig(
-        epochs=epochs,
-        batch_size=batch_size,
-        lr=lr,
-        reference_fraction=reference_fraction,
-        rul_cap=rul_cap,
-        hidden_size=hidden_size,
-        head_size=head_size,
-        dropout=dropout,
-    )
-    device = resolve_device(device)
-    runs = prepare_units(units, config, device)
-    model = PHTModel(runs[0].sensors.size(1), hidden_size, head_size, dropout).to(
-        device
-    )
-    _fit_reference_layer(model.reference_clock, runs, config)
-    anchors = _reference_endpoints(model.reference_clock, runs)
-    _fit_deployment_layers(model, runs, config, anchors)
-    return model.eval()
-
-
-def validate_ensemble_options(mode, seeds):
-    if mode not in MODES:
-        raise ValueError(f"Choose an ensemble mode from {MODES}.")
-    if not seeds or len(set(seeds)) != len(seeds):
-        raise ValueError("Supply distinct ensemble seeds.")
-
-
-def fit_ensemble(
-    units: Sequence[TrainingUnit],
-    *,
     config: FitConfig = DEFAULT_CONFIG,
-    mode: str = "member",
-    seeds: Sequence[int] = DEFAULT_SEEDS,
+    seed: int | None = None,
     device: str | torch.device = "cpu",
-) -> PHTEnsemble:
-    """Fit a PHT ensemble from completed, labeled runs. Supports CPU and CUDA."""
-    seeds = tuple(seeds)
-    validate_ensemble_options(mode, seeds)
+    **overrides,
+) -> PHTModel:
+    """Fit one PHT. Individual FitConfig keywords override the supplied configuration."""
+    config = replace(config, **overrides)
     runs = prepare_units(units, config, resolve_device(device))
-    references = [fit_reference(runs, config, seed) for seed in seeds]
-    common = mean_anchors(references) if mode == "shared" else None
-    models = [
-        fit_predictor(runs, config, r, common if common is not None else r["anchors"])
-        for r in references
-    ]
-    return PHTEnsemble(models)
+    model, _ = fit_single_prepared(runs, config, seed)
+    return model
+
+
+def __getattr__(name):
+    # Legacy import paths. The base model never imports the optional ensemble during a fit.
+    if name in {
+        "DEFAULT_SEEDS",
+        "MODES",
+        "PHTEnsemble",
+        "fit_ensemble",
+        "mean_anchors",
+        "validate_ensemble_options",
+    }:
+        import ensemble
+
+        return getattr(ensemble, name)
+    raise AttributeError(name)

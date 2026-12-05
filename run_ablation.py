@@ -19,9 +19,11 @@ for variable in ("ONEDNN_PRIMITIVE_CACHE_CAPACITY", "DNNL_PRIMITIVE_CACHE_CAPACI
 
 import torch
 from filelock import FileLock
+
 import ablation as study
 from cmapss import SUBSETS
 from devices import device_info, resolve_device
+from pht_config import DEFAULT_SEED, FitConfig, add_fit_arguments, fit_overrides
 from storage import write_json
 
 
@@ -86,6 +88,15 @@ def main():
         action="store_true",
         help="Fit the 120/120 arm on this host as a matched control.",
     )
+    add_fit_arguments(p)
+    p.add_argument(
+        "--comparison-cap",
+        type=int,
+        default=125,
+        help="Second study cap in cycles, compared with --rul-cap and raw",
+    )
+    p.add_argument("--seed-start", "--seed", type=int, default=DEFAULT_SEED)
+    p.add_argument("--members", type=int, default=len(study.DEFAULT_SEEDS))
     a = p.parse_args()
     device = resolve_device(a.device)
     if a.workers < 1 or (device.type == "cuda" and a.workers != 1):
@@ -95,22 +106,31 @@ def main():
     backend = str(device)
     record = dict(
         protocol=study.PROTOCOL,
-        architecture=study.asdict(study.CONFIG),
+        architecture=study.asdict(FitConfig(**fit_overrides(a))),
         backend=device_info(device),
-        seeds=list(study.DEFAULT_SEEDS),
-        conditions=study.conditions(),
+        seeds=list(range(a.seed_start, a.seed_start + a.members)),
     )
+    if a.comparison_cap != 125:
+        record["comparison_cap"] = a.comparison_cap
+    settings = study.StudySettings.from_record(record)
+    record["conditions"] = study.conditions(settings.caps)
     if a.refit_published:
         record["refit_published"] = True
-    reuse = backend == "cpu" and not a.refit_published
+    reuse = backend == "cpu" and not a.refit_published and settings.matches_published
     record = json.loads(json.dumps(record))
     with FileLock(str(output / ".study.lock")):
         manifest = output / "protocol.json"
-        if manifest.exists() and json.loads(manifest.read_text()) != record:
-            raise ValueError(
-                "The output directory has a different study protocol or backend."
+        if manifest.exists():
+            previous = json.loads(manifest.read_text())
+            previous["architecture"] = study.asdict(
+                FitConfig(**previous["architecture"])
             )
-        write_json(manifest, record)
+            if previous != record:
+                raise ValueError(
+                    "The output directory has a different study protocol or backend."
+                )
+        else:
+            write_json(manifest, record)
         init_worker()
         subsets = tuple(dict.fromkeys(a.subsets))
         # Share the read-only training tensors across forked workers when running one
@@ -129,8 +149,10 @@ def main():
         tasks = []
         if a.phase in ("clock", "all"):
             for subset in subsets:
-                for f_cap in ("raw", "125") if reuse else study.CAPS:
-                    for seed in study.DEFAULT_SEEDS:
+                for f_cap in settings.caps:
+                    if reuse and f_cap == "120":
+                        continue
+                    for seed in settings.seeds:
                         args = (data, output, subset, f_cap, seed, backend)
                         tasks.append(
                             (
@@ -140,14 +162,14 @@ def main():
                         )
         if a.phase in ("rul", "all"):
             for subset in subsets:
-                for feature, f_cap, h_cap in study.conditions():
+                for feature, f_cap, h_cap in study.conditions(settings.caps):
                     if reuse and (feature, f_cap, h_cap) == (
                         "pht",
                         "120",
                         "120",
                     ):
                         continue
-                    for seed in study.DEFAULT_SEEDS:
+                    for seed in settings.seeds:
                         args = (
                             data,
                             output,

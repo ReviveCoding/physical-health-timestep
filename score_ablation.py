@@ -28,7 +28,11 @@ def read_forecasts(root, subset, arm, scope, protocol, file_hash, lengths):
     path = output_path(root, subset, arm, scope)
     try:
         values, runtime = read_cached(
-            path, expected, np.arange(1, len(lengths) + 1), lengths
+            path,
+            expected,
+            np.arange(1, len(lengths) + 1),
+            lengths,
+            study.StudySettings.from_record(protocol).seeds,
         )
     except CACHE_ERRORS as exc:
         raise ValueError(
@@ -93,11 +97,14 @@ def summarize(data, output, results, subsets, scope, replicates=10000, seed=2026
 
 def _summarize(data, output, results, subsets, scope, replicates, seed):
     protocol = json.loads((output / "protocol.json").read_text())
-    arms = study.conditions()
+    settings = study.StudySettings.from_record(protocol)
+    arms = study.conditions(settings.caps)
+    low, high = sorted(map(int, settings.caps[1:]))
+    eval_caps = (*settings.caps[1:], "raw")
     if (
         protocol["protocol"] != study.PROTOCOL
         or protocol["conditions"] != list(map(list, arms))
-        or protocol["seeds"] != list(study.DEFAULT_SEEDS)
+        or protocol["seeds"] != list(settings.seeds)
     ):
         raise ValueError("Incomplete training protocol.")
     names = [study.arm_name(*a) for a in arms]
@@ -137,7 +144,11 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
                     f"{subset} uses mixed inference devices or runtimes. Re-run predict_ablation.py with one --device."
                 )
             weight_hashes[study.arm_name(*arm)] = weights
-            if protocol["backend"]["device"] == "cpu" and arm == ("pht", "120", "120"):
+            if (
+                settings.matches_published
+                and protocol["backend"]["device"] == "cpu"
+                and arm == ("pht", "120", "120")
+            ):
                 fresh = forecasts[ends] if scope == "all_cycles" else forecasts
                 published_error, reference_check = check_released_endpoints(
                     subset,
@@ -170,9 +181,9 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
         per_arm = {}
         for idx, (feature, f_cap, h_cap) in enumerate(arms):
             for band, mask in (
-                ("0-120", raw <= 120),
-                ("121-125", (raw > 120) & (raw <= 125)),
-                ("above_125", raw > 125),
+                (f"0-{low}", raw <= low),
+                (f"{low + 1}-{high}", (raw > low) & (raw <= high)),
+                (f"above_{high}", raw > high),
             ):
                 if mask.any():
                     error = endpoint_pred[mask, idx] - raw[mask]
@@ -192,11 +203,21 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
                 feature=feature,
                 PHT_train_RUL=f_cap or "",
                 final_train_RUL=h_cap,
-                seeds=len(study.DEFAULT_SEEDS),
-                epochs=study.CONFIG.epochs,
+                seeds=len(settings.seeds),
+                epochs=settings.config.epochs,
                 test_engines=len(ids),
                 set="additional" if idx >= 11 else "core",
             )
+            if any(
+                getattr(settings.config, f"epochs_{stage}") is not None
+                for stage in "fgh"
+            ):
+                for stage in "fgh":
+                    per_arm[idx][f"epochs_{stage}"] = (
+                        settings.config.stage_epochs(stage)
+                        if stage == "h" or feature == "pht"
+                        else ""
+                    )
         rng = np.random.default_rng(seed)
         # One resampling distribution for all arms and label policies in a dataset.
         counts = rng.multinomial(
@@ -210,7 +231,7 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
         pairs = ranked_contrasts(arms)
         for metric_scope in report_scopes:
             rows = [dict(per_arm[j], scope=metric_scope) for j in range(len(arms))]
-            for c in ("120", "125", "raw"):
+            for c in eval_caps:
                 truth = raw if metric_scope == "endpoint" else earlier
                 y = truth if c == "raw" else np.minimum(truth, int(c))
                 forecasts = endpoint_pred if metric_scope == "endpoint" else pred
@@ -234,7 +255,7 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
                             CI95_high=hi,
                         )
                     )
-                for threshold in ("120", "125"):
+                for threshold in settings.caps[1:]:
                     both = names.index(study.arm_name("pht", threshold, threshold))
                     only_h = names.index(study.arm_name("pht", "raw", threshold))
                     only_f = names.index(study.arm_name("pht", threshold, "raw"))
@@ -267,13 +288,13 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
             forecast_model_set=model_set_digest(file_hash, runtime, weight_hashes),
             engines=len(ids),
             observations=int(lengths.sum()),
-            members_per_condition=len(study.DEFAULT_SEEDS),
+            members_per_condition=len(settings.seeds),
             new_conditions=12
             if study.use_published(output, protocol["backend"]["device"])
             else 13,
             core_conditions=11,
             additional_conditions=2,
-            eval_caps=[120, 125, "raw"],
+            eval_caps=[*(int(c) for c in settings.caps[1:]), "raw"],
             max_abs_released_member_replay_error=published_error,
             released_reference_check=reference_check,
         )
@@ -292,6 +313,11 @@ def _summarize(data, output, results, subsets, scope, replicates, seed):
             units_of_resampling="engines, paired across conditions",
             metric_units="cycles",
             prediction_clipping=False,
+            study_parameters=dict(
+                architecture=study.asdict(settings.config),
+                seeds=list(settings.seeds),
+                caps=list(settings.caps),
+            ),
         ),
         proof,
     )
@@ -304,5 +330,17 @@ if __name__ == "__main__":
     p.add_argument("results", type=Path)
     p.add_argument("--subsets", nargs="+", choices=SUBSETS, default=list(SUBSETS))
     p.add_argument("--scope", choices=("endpoints", "all_cycles"), default="endpoints")
+    p.add_argument("--bootstrap-resamples", type=int, default=10000)
+    p.add_argument("--bootstrap-seed", type=int, default=20261204)
     args = p.parse_args()
-    summarize(args.data, args.output, args.results, args.subsets, args.scope)
+    if args.bootstrap_resamples < 1 or args.bootstrap_seed < 0:
+        p.error("Use a positive bootstrap count and a nonnegative seed.")
+    summarize(
+        args.data,
+        args.output,
+        args.results,
+        args.subsets,
+        args.scope,
+        args.bootstrap_resamples,
+        args.bootstrap_seed,
+    )

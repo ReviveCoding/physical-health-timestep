@@ -37,13 +37,18 @@ def replay_prefixes(
     offsets = np.r_[0, np.cumsum(lengths)[:-1]]
     errors = []
     feature, f_cap, _ = arm
-    for column in (0, len(study.DEFAULT_SEEDS) - 1):
-        seed = study.DEFAULT_SEEDS[column]
-        head = regressor(study.load_member(work, subset, *arm, seed, backend), device)
+    settings = study.read_settings(work)
+    for column in dict.fromkeys((0, len(settings.seeds) - 1)):
+        seed = settings.seeds[column]
+        head = regressor(
+            study.load_member(work, subset, *arm, seed, backend),
+            device,
+            settings.config,
+        )
         clock = None
         if feature == "pht":
             _, state = study.get_clock(work, subset, f_cap, seed, backend)
-            clock = regressor(state, device)
+            clock = regressor(state, device, settings.config)
         for pos in sample:
             time, sensors = histories[pos]
             cutoffs = sorted(
@@ -73,7 +78,8 @@ def export_subset(data, work, results, subset):
 
 
 def _export_subset(data, work, results, subset):
-    arms = study.conditions()
+    settings = study.read_settings(work)
+    arms = study.conditions(settings.caps)
     names = [study.arm_name(*a) for a in arms]
     verified = json.loads((results / "verification.json").read_text())
     status = verified["subsets"].get(subset, {})
@@ -139,7 +145,7 @@ def _export_subset(data, work, results, subset):
     split_at = lengths.cumsum()[:-1]
     unit_preds = np.split(means, split_at)
     max_error = 0.0
-    for cap in ("120", "125", "raw"):
+    for cap in (*settings.caps[1:], "raw"):
         cutoff = np.inf if cap == "raw" else int(cap)
         end_rmse = np.sqrt(
             np.mean((final - np.minimum(raw, cutoff)[:, None]) ** 2, axis=0)
@@ -167,11 +173,13 @@ def _export_subset(data, work, results, subset):
     for arm in arms:
         if reused and arm == ("pht", "120", "120"):
             continue
-        for seed in study.DEFAULT_SEEDS:
+        for seed in settings.seeds:
             path = study.member_file(work, subset, *arm, seed)
             weight_hashes[str(path.relative_to(work))] = digest(path)
-    for cap in ("raw", "125") if reused else study.CAPS:
-        for seed in study.DEFAULT_SEEDS:
+    for cap in settings.caps:
+        if reused and cap == "120":
+            continue
+        for seed in settings.seeds:
             path = study.clock_file(work, subset, cap, seed)
             weight_hashes[str(path.relative_to(work))] = digest(path)
     if reused:
@@ -185,7 +193,7 @@ def _export_subset(data, work, results, subset):
             f,
             subset=subset,
             arms=names,
-            seeds=study.DEFAULT_SEEDS,
+            seeds=settings.seeds,
             engine_ids=ids,
             lengths=lengths,
             official_endpoint_RUL=raw,
@@ -207,7 +215,7 @@ def _export_subset(data, work, results, subset):
             prefix_replay_device=json.loads(runtime)["device"],
             max_abs_direct_prefix_error=max(causal_replay_errors),
             per_seed_endpoint_forecasts=int(members.size),
-            per_seed_all_cycle_forecasts=int(means.size * len(study.DEFAULT_SEEDS)),
+            per_seed_all_cycle_forecasts=int(means.size * len(settings.seeds)),
         ),
     )
 

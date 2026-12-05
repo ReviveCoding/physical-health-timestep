@@ -10,7 +10,6 @@ from filelock import FileLock
 
 from storage import write_json
 
-
 SCOPES = {"endpoint": 0, "all_cycles_equal_engine": 1, "all_cycles_pooled": 2}
 TABLES = (
     "rmse.csv",
@@ -76,7 +75,23 @@ def publish_scores(results, tables, settings, proof):
                 )
                 for subset, old in previous.items()
             )
-            if retaining_rows and any(manifest[k] != v for k, v in settings.items()):
+            if (
+                retaining_rows
+                and "study_parameters" in settings
+                and "study_parameters" not in manifest
+            ):
+                # Older score tables were produced with the fixed released protocol.
+                from ablation import StudySettings, asdict
+
+                original = StudySettings.from_record({})
+                manifest["study_parameters"] = dict(
+                    architecture=asdict(original.config),
+                    seeds=list(original.seeds),
+                    caps=list(original.caps),
+                )
+            if retaining_rows and any(
+                manifest.get(k) != v for k, v in settings.items()
+            ):
                 raise ValueError(
                     "Retained rows use different bootstrap or scoring settings. Rescore all retained scopes together to change the settings."
                 )

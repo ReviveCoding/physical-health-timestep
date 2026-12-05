@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,17 +10,18 @@ import torch
 
 from checkpoints import read_weights, write_weights
 from devices import resolve_device
+from ensemble import DEFAULT_SEEDS, validate_ensemble_options
 from fd001 import completed_training_runs
 from pht import (
     DEFAULT_CONFIG,
-    DEFAULT_SEEDS,
-    _SequenceRegressor,
     _fit_stage,
     _initialize_member,
     _seeded_member,
+    _SequenceRegressor,
     align_timeline,
     fit_reference,
 )
+from pht_config import FitConfig
 
 CAPS = ("raw", "120", "125")
 PROTOCOL = "pht-timestep-cap-v1"
@@ -28,11 +29,53 @@ CONFIG = DEFAULT_CONFIG
 ROOT = Path(__file__).resolve().parent
 
 
-def conditions():
-    arms = [(feature, None, h) for feature in ("sensors", "lt") for h in CAPS]
-    arms += [("pht", "raw", h) for h in CAPS]
-    arms += [("pht", c, c) for c in ("120", "125")]
-    arms += [("pht", c, "raw") for c in ("120", "125")]
+@dataclass(frozen=True)
+class StudySettings:
+    config: FitConfig
+    seeds: tuple
+    caps: tuple
+
+    @classmethod
+    def from_record(cls, record):
+        config = (
+            FitConfig(**record["architecture"]) if "architecture" in record else CONFIG
+        )
+        seeds = tuple(record.get("seeds", DEFAULT_SEEDS))
+        validate_ensemble_options("member", seeds)
+        primary, other = config.rul_cap, record.get("comparison_cap", 125)
+        if (
+            any(
+                v is None or v <= 0 or not float(v).is_integer()
+                for v in (primary, other)
+            )
+            or primary == other
+        ):
+            raise ValueError(
+                "The cap study compares two distinct positive integer cycle caps plus raw RUL."
+            )
+        return cls(config, seeds, ("raw", str(int(primary)), str(int(other))))
+
+    @property
+    def matches_published(self):
+        return (
+            self.config == DEFAULT_CONFIG
+            and self.seeds == DEFAULT_SEEDS
+            and "120" in self.caps
+        )
+
+
+def read_settings(output):
+    path = Path(output) / "protocol.json"
+    return StudySettings.from_record(
+        json.loads(path.read_text()) if path.is_file() else {}
+    )
+
+
+def conditions(caps=CAPS):
+    arms = [(feature, None, h) for feature in ("sensors", "lt") for h in caps]
+    arms += [("pht", "raw", h) for h in caps]
+    arms += [("pht", c, c) for c in caps[1:]]
+    arms += [("pht", c, "raw") for c in caps[1:]]
     return arms
 
 
@@ -41,7 +84,12 @@ def arm_name(feature, f_cap, h_cap):
 
 
 def cap_targets(values, cap):
-    if cap not in CAPS:
+    if cap != "raw" and (
+        not isinstance(cap, str)
+        or not cap.isascii()
+        or not cap.isdecimal()
+        or int(cap) < 1
+    ):
         raise ValueError(f"Invalid RUL policy {cap}.")
     return values if cap == "raw" else values.clamp(max=int(cap))
 
@@ -107,14 +155,18 @@ def cpu_state(network):
 
 def train_clock(data, output, subset, f_cap, seed, backend):
     path = clock_file(output, subset, f_cap, seed)
+    settings = read_settings(output)
+    config = settings.config
+    if f_cap not in settings.caps:
+        raise ValueError("Unknown training clock RUL cap.")
     if path.exists():
         return
     units = training_units(data, subset, backend)
     device = units[0].sensors.device
     teacher_units = [replace(u, rul=cap_targets(u.rul, f_cap)) for u in units]
-    ref = fit_reference(teacher_units, CONFIG, seed)
+    ref = fit_reference(teacher_units, config, seed)
     with _seeded_member(seed, device):
-        _, model = _initialize_member(units[0].sensors.size(1), CONFIG)
+        _, model = _initialize_member(units[0].sensors.size(1), config)
         torch.set_rng_state(ref["rng_after_reference"])
         if device.type == "cuda":
             torch.cuda.set_rng_state(ref["cuda_rng_after_reference"], device)
@@ -127,9 +179,10 @@ def train_clock(data, output, subset, f_cap, seed, backend):
             clock,
             [u.sensors for u in units],
             targets,
-            CONFIG.epochs,
-            CONFIG.batch_size,
-            CONFIG.lr,
+            config.stage_epochs("g"),
+            config.batch_size,
+            config.lr,
+            config,
         )
         record = dict(
             protocol=PROTOCOL,
@@ -140,7 +193,8 @@ def train_clock(data, output, subset, f_cap, seed, backend):
             anchors=anchors.cpu(),
             clock=cpu_state(clock),
             after_g=save_rng(device),
-            epochs=CONFIG.epochs,
+            epochs=config.epochs,
+            fit_config=asdict(config),
         )
     write_weights(path, record)
 
@@ -160,7 +214,7 @@ def released_clock(subset):
     anchor = json.loads(released_file(subset, "training_anchors.json").read_text())
     bundle = read_weights(released_file(subset, "member.pt"))
     if (
-        fit["config"] != asdict(CONFIG)
+        FitConfig(**fit["config"]) != DEFAULT_CONFIG
         or fit["seeds"] != list(DEFAULT_SEEDS)
         or anchor["fit_id"] != fit["fit_id"]
         or anchor["seed_order"] != fit["seeds"]
@@ -177,7 +231,10 @@ def use_published(output, backend):
     if backend != "cpu":
         return False
     manifest = json.loads((Path(output) / "protocol.json").read_text())
-    return not manifest.get("refit_published", False)
+    return (
+        not manifest.get("refit_published", False)
+        and StudySettings.from_record(manifest).matches_published
+    )
 
 
 def get_clock(output, subset, cap, seed, backend):
@@ -192,28 +249,34 @@ def get_clock(output, subset, cap, seed, backend):
         }
         return torch.tensor(anchor["member_anchors"][index], dtype=torch.float32), clock
     item = read_weights(clock_file(output, subset, cap, seed))
-    check_clock(item, subset, cap, seed, backend)
+    check_clock(item, subset, cap, seed, backend, read_settings(output).config)
     return item["anchors"], item["clock"]
 
 
-def check_clock(item, subset, cap, seed, backend):
-    expected = (PROTOCOL, subset, cap, seed, backend, CONFIG.epochs)
+def check_clock(item, subset, cap, seed, backend, config):
+    expected = (PROTOCOL, subset, cap, seed, backend, config.epochs)
     actual = tuple(
         item[k] for k in ("protocol", "subset", "f_cap", "seed", "backend", "epochs")
     )
-    if expected != actual:
+    if expected != actual or FitConfig(**item.get("fit_config", {})) != config:
         raise ValueError("Clock checkpoint does not match the requested fit.")
 
 
 @torch.no_grad()
-def initialize_head(features, feature, seed, device):
+def initialize_head(features, feature, seed, device, config=None):
+    config = CONFIG if config is None else config
     with _seeded_member(seed, device):
-        _, model = _initialize_member(features, CONFIG)
+        _, model = _initialize_member(features, config)
         full = model.rul_network
         if feature != "sensors":
             return full.to(device)
         head = _SequenceRegressor(
-            features, CONFIG.hidden_size, CONFIG.head_size, CONFIG.dropout
+            features,
+            config.hidden_size,
+            config.head_size,
+            config.dropout,
+            config.num_layers,
+            config.lstm_dropout,
         )
         # All shared parameters start identically across arms, including the sensor columns.
         reference = dict(full.named_parameters())
@@ -251,24 +314,28 @@ def train_member(data, output, subset, feature, f_cap, h_cap, seed, backend):
     path = member_file(output, subset, feature, f_cap, h_cap, seed)
     if path.exists():
         return
-    if (feature, f_cap, h_cap) not in conditions():
+    settings = read_settings(output)
+    config = settings.config
+    if (feature, f_cap, h_cap) not in conditions(settings.caps):
         raise ValueError("Unknown comparison condition.")
     units = training_units(data, subset, backend)
     device = units[0].sensors.device
     # The random stream for H depends on training batch shapes, independent of RUL values.
     # A common stream pairs minibatch shuffles and dropout across all cap and input arms.
     common = read_weights(clock_file(output, subset, "raw", seed))
-    check_clock(common, subset, "raw", seed, backend)
+    check_clock(common, subset, "raw", seed, backend, config)
     anchors = None
     if feature == "pht":
         anchors, _ = get_clock(output, subset, f_cap, seed, backend)
         anchors = anchors.to(device)
     xs = training_inputs(units, feature, anchors)
     ys = [cap_targets(u.rul, h_cap) for u in units]
-    head = initialize_head(units[0].sensors.size(1), feature, seed, device)
+    head = initialize_head(units[0].sensors.size(1), feature, seed, device, config)
     with _seeded_member(seed, device):
         load_rng(common["after_g"], device)
-        _fit_stage(head, xs, ys, CONFIG.epochs, CONFIG.batch_size, CONFIG.lr)
+        _fit_stage(
+            head, xs, ys, config.stage_epochs("h"), config.batch_size, config.lr, config
+        )
     write_weights(
         path,
         dict(
@@ -278,7 +345,8 @@ def train_member(data, output, subset, feature, f_cap, h_cap, seed, backend):
             f_cap=f_cap,
             h_cap=h_cap,
             seed=seed,
-            epochs=CONFIG.epochs,
+            epochs=config.epochs,
+            fit_config=asdict(config),
             backend=backend,
             head=cpu_state(head),
         ),
@@ -303,7 +371,10 @@ def load_member(output, subset, feature, f_cap, h_cap, seed, backend):
             "backend",
             "epochs",
         )
-        if tuple(record[k] for k in keys) != (
+        config = read_settings(output).config
+        if FitConfig(**record.get("fit_config", {})) != config or tuple(
+            record[k] for k in keys
+        ) != (
             PROTOCOL,
             subset,
             feature,
@@ -311,7 +382,7 @@ def load_member(output, subset, feature, f_cap, h_cap, seed, backend):
             h_cap,
             seed,
             backend,
-            CONFIG.epochs,
+            config.epochs,
         ):
             raise ValueError("RUL checkpoint does not match the requested fit.")
         head = record["head"]
