@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 
 import numpy as np
+import torch
 
 import ablation as study
 from cmapss import SUBSETS
-from predict_ablation import output_path
+from fd001 import read_histories
+from predict_ablation import forecast, output_path, regressor
 from storage import atomic_write, write_json
 
 
@@ -20,6 +22,37 @@ def digest(path):
         for block in iter(lambda: file.read(1 << 20), b""):
             checksum.update(block)
         return checksum.hexdigest()
+
+
+def replay_prefixes(histories, lengths, forecasts, work, subset, arm, backend):
+    order = np.argsort(lengths, kind="stable")
+    sample = [int(order[0]), int(order[len(order) // 2]), int(order[-1])]
+    offsets = np.r_[0, np.cumsum(lengths)[:-1]]
+    errors = []
+    feature, f_cap, _ = arm
+    for column in (0, len(study.DEFAULT_SEEDS) - 1):
+        seed = study.DEFAULT_SEEDS[column]
+        head = regressor(study.load_member(work, subset, *arm, seed, backend), "cpu")
+        clock = None
+        if feature == "pht":
+            _, state = study.get_clock(work, subset, f_cap, seed, backend)
+            clock = regressor(state, "cpu")
+        for pos in sample:
+            time, sensors = histories[pos]
+            cutoffs = sorted(
+                {1, max(1, len(time) // 2), max(1, len(time) - 1), len(time)}
+            )
+            for cutoff in cutoffs:
+                local = forecast(
+                    time[:cutoff], sensors[:cutoff], feature, clock, head, False
+                ).item()
+                stored = float(forecasts[offsets[pos] + cutoff - 1, column])
+                if not np.isclose(local, stored, atol=2.0e-3, rtol=5.0e-5):
+                    raise ValueError(
+                        f"{subset} {arm} seed={seed} cutoff={cutoff}: {local} vs {stored}"
+                    )
+                errors.append(abs(local - stored))
+    return errors
 
 
 def export_subset(data, work, results, subset):
@@ -33,6 +66,11 @@ def export_subset(data, work, results, subset):
     evidence = []
     endpoint_members = []
     hashes = {}
+    torch.set_num_threads(1)
+    histories = list(
+        read_histories(study.checked_data(data, subset, "test"), subset=subset).values()
+    )
+    causal_replay_errors = []
     ids = lengths = None
     for arm in arms:
         path = output_path(work, subset, arm, "all_cycles")
@@ -51,6 +89,9 @@ def export_subset(data, work, results, subset):
             ):
                 raise ValueError("Inconsistent engine observations.")
             values = record["forecasts"]
+            causal_replay_errors.extend(
+                replay_prefixes(histories, lengths, values, work, subset, arm, backend)
+            )
             evidence.append(values.mean(axis=1, dtype=np.float64))
             endpoint_members.append(values[lengths.cumsum() - 1])
     means = np.stack(evidence, axis=1)
@@ -131,6 +172,8 @@ def export_subset(data, work, results, subset):
             compact_forecast_sha256=digest(results / "forecasts.npz"),
             independent_max_abs_rmse_error=max_error,
             verified_scalar_RMSEs=len(arms) * 3 * 3,
+            direct_prefix_checks=len(causal_replay_errors),
+            max_abs_direct_prefix_error=max(causal_replay_errors),
             per_seed_endpoint_forecasts=int(members.size),
             per_seed_all_cycle_forecasts=int(means.size * len(study.DEFAULT_SEEDS)),
         ),

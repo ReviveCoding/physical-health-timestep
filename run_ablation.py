@@ -52,10 +52,10 @@ def run_jobs(tasks, workers):
             for task, path in tasks:
                 if not path.exists():
                     print("done", execute(task), flush=True)
-            return
+            return workers
         pending = [(t, p) for t, p in tasks if not p.exists()]
         if not pending:
-            return
+            return workers
         try:
             method = "fork" if sys.platform.startswith("linux") else "spawn"
             with ProcessPoolExecutor(
@@ -66,10 +66,11 @@ def run_jobs(tasks, workers):
                 jobs = [pool.submit(execute, task) for task, path in pending]
                 for future in as_completed(jobs):
                     print("done", future.result(), flush=True)
-            return
+            return workers
         except BrokenProcessPool:
             workers = max(1, workers - 1)
             print(f"Retrying uncommitted members with {workers} workers.", flush=True)
+    return workers
 
 
 def main():
@@ -170,8 +171,9 @@ def main():
             flush=True,
         )
         # Complete every dependency before its downstream task in a separate worker.
+        workers = a.workers
         for phase in ("clock", "rul"):
-            run_jobs([item for item in tasks if item[0][0] == phase], a.workers)
+            workers = run_jobs([item for item in tasks if item[0][0] == phase], workers)
 
 
 if __name__ == "__main__":

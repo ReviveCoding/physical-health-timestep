@@ -17,4 +17,4 @@ python verify_benchmark.py data runs
 
 The NASA archive is 11.85 MiB. The extracted data for all four subsets occupies 42.83 MiB. To train a new ensemble on an NVIDIA GPU, install the CUDA build of PyTorch, then select the device with `--device cuda:0`. [Installation and training commands](MODEL.md#running-the-model)
 
-[Comparison of timestep inputs and RUL caps](ABLATIONS.md)
+[Timestep and RUL cap experiment design](ABLATIONS.md) · [Results on FD001 through FD004](comparison_results/README.md)

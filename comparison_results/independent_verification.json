@@ -1,0 +1,566 @@
+{
+  "subsets": {
+    "FD001": {
+      "meta": {
+        "engines": 100,
+        "observations": 13096,
+        "members_per_condition": 30,
+        "new_conditions": 12,
+        "core_conditions": 11,
+        "additional_conditions": 2,
+        "eval_caps": [
+          120,
+          125,
+          "raw"
+        ],
+        "max_abs_released_member_replay_error": 0.0
+      },
+      "direct_prefix_checks": 312,
+      "max_abs_direct_prefix_error": 3.814697265625e-05,
+      "rmse_replay_max_error": 1.4210854715202004e-14,
+      "per_seed_endpoint": 39000,
+      "per_seed_all_cycles": 5107440,
+      "training": {
+        "protocol": "pht-timestep-cap-v1",
+        "architecture": {
+          "epochs": 360,
+          "batch_size": 16,
+          "lr": 0.003,
+          "reference_fraction": 0.4,
+          "rul_cap": 120.0,
+          "hidden_size": 35,
+          "head_size": 50,
+          "dropout": 0.5
+        },
+        "backend": {
+          "device": "cpu",
+          "dtype": "float32",
+          "torch": "2.8.0+cpu"
+        },
+        "seeds": [
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36
+        ],
+        "conditions": [
+          [
+            "sensors",
+            null,
+            "raw"
+          ],
+          [
+            "sensors",
+            null,
+            "120"
+          ],
+          [
+            "sensors",
+            null,
+            "125"
+          ],
+          [
+            "lt",
+            null,
+            "raw"
+          ],
+          [
+            "lt",
+            null,
+            "120"
+          ],
+          [
+            "lt",
+            null,
+            "125"
+          ],
+          [
+            "pht",
+            "raw",
+            "raw"
+          ],
+          [
+            "pht",
+            "raw",
+            "120"
+          ],
+          [
+            "pht",
+            "raw",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "120"
+          ],
+          [
+            "pht",
+            "125",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "raw"
+          ],
+          [
+            "pht",
+            "125",
+            "raw"
+          ]
+        ]
+      },
+      "weight_files_hashed": 422
+    },
+    "FD002": {
+      "meta": {
+        "engines": 259,
+        "observations": 33991,
+        "members_per_condition": 30,
+        "new_conditions": 12,
+        "core_conditions": 11,
+        "additional_conditions": 2,
+        "eval_caps": [
+          120,
+          125,
+          "raw"
+        ],
+        "max_abs_released_member_replay_error": 0.0
+      },
+      "direct_prefix_checks": 312,
+      "max_abs_direct_prefix_error": 6.103515625e-05,
+      "rmse_replay_max_error": 1.4210854715202004e-14,
+      "per_seed_endpoint": 101010,
+      "per_seed_all_cycles": 13256490,
+      "training": {
+        "protocol": "pht-timestep-cap-v1",
+        "architecture": {
+          "epochs": 360,
+          "batch_size": 16,
+          "lr": 0.003,
+          "reference_fraction": 0.4,
+          "rul_cap": 120.0,
+          "hidden_size": 35,
+          "head_size": 50,
+          "dropout": 0.5
+        },
+        "backend": {
+          "device": "cpu",
+          "dtype": "float32",
+          "torch": "2.8.0+cpu"
+        },
+        "seeds": [
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36
+        ],
+        "conditions": [
+          [
+            "sensors",
+            null,
+            "raw"
+          ],
+          [
+            "sensors",
+            null,
+            "120"
+          ],
+          [
+            "sensors",
+            null,
+            "125"
+          ],
+          [
+            "lt",
+            null,
+            "raw"
+          ],
+          [
+            "lt",
+            null,
+            "120"
+          ],
+          [
+            "lt",
+            null,
+            "125"
+          ],
+          [
+            "pht",
+            "raw",
+            "raw"
+          ],
+          [
+            "pht",
+            "raw",
+            "120"
+          ],
+          [
+            "pht",
+            "raw",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "120"
+          ],
+          [
+            "pht",
+            "125",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "raw"
+          ],
+          [
+            "pht",
+            "125",
+            "raw"
+          ]
+        ]
+      },
+      "weight_files_hashed": 422
+    },
+    "FD003": {
+      "meta": {
+        "engines": 100,
+        "observations": 16596,
+        "members_per_condition": 30,
+        "new_conditions": 12,
+        "core_conditions": 11,
+        "additional_conditions": 2,
+        "eval_caps": [
+          120,
+          125,
+          "raw"
+        ],
+        "max_abs_released_member_replay_error": 0.0
+      },
+      "direct_prefix_checks": 312,
+      "max_abs_direct_prefix_error": 3.0517578125e-05,
+      "rmse_replay_max_error": 2.842170943040401e-14,
+      "per_seed_endpoint": 39000,
+      "per_seed_all_cycles": 6472440,
+      "training": {
+        "protocol": "pht-timestep-cap-v1",
+        "architecture": {
+          "epochs": 360,
+          "batch_size": 16,
+          "lr": 0.003,
+          "reference_fraction": 0.4,
+          "rul_cap": 120.0,
+          "hidden_size": 35,
+          "head_size": 50,
+          "dropout": 0.5
+        },
+        "backend": {
+          "device": "cpu",
+          "dtype": "float32",
+          "torch": "2.8.0+cpu"
+        },
+        "seeds": [
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36
+        ],
+        "conditions": [
+          [
+            "sensors",
+            null,
+            "raw"
+          ],
+          [
+            "sensors",
+            null,
+            "120"
+          ],
+          [
+            "sensors",
+            null,
+            "125"
+          ],
+          [
+            "lt",
+            null,
+            "raw"
+          ],
+          [
+            "lt",
+            null,
+            "120"
+          ],
+          [
+            "lt",
+            null,
+            "125"
+          ],
+          [
+            "pht",
+            "raw",
+            "raw"
+          ],
+          [
+            "pht",
+            "raw",
+            "120"
+          ],
+          [
+            "pht",
+            "raw",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "120"
+          ],
+          [
+            "pht",
+            "125",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "raw"
+          ],
+          [
+            "pht",
+            "125",
+            "raw"
+          ]
+        ]
+      },
+      "weight_files_hashed": 422
+    },
+    "FD004": {
+      "meta": {
+        "engines": 248,
+        "observations": 41214,
+        "members_per_condition": 30,
+        "new_conditions": 13,
+        "core_conditions": 11,
+        "additional_conditions": 2,
+        "eval_caps": [
+          120,
+          125,
+          "raw"
+        ],
+        "max_abs_released_member_replay_error": 71.02976989746094
+      },
+      "direct_prefix_checks": 312,
+      "max_abs_direct_prefix_error": 6.103515625e-05,
+      "rmse_replay_max_error": 2.842170943040401e-14,
+      "per_seed_endpoint": 96720,
+      "per_seed_all_cycles": 16073460,
+      "training": {
+        "protocol": "pht-timestep-cap-v1",
+        "architecture": {
+          "epochs": 360,
+          "batch_size": 16,
+          "lr": 0.003,
+          "reference_fraction": 0.4,
+          "rul_cap": 120.0,
+          "hidden_size": 35,
+          "head_size": 50,
+          "dropout": 0.5
+        },
+        "backend": {
+          "device": "cpu",
+          "dtype": "float32",
+          "torch": "2.8.0+cu128"
+        },
+        "seeds": [
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36
+        ],
+        "conditions": [
+          [
+            "sensors",
+            null,
+            "raw"
+          ],
+          [
+            "sensors",
+            null,
+            "120"
+          ],
+          [
+            "sensors",
+            null,
+            "125"
+          ],
+          [
+            "lt",
+            null,
+            "raw"
+          ],
+          [
+            "lt",
+            null,
+            "120"
+          ],
+          [
+            "lt",
+            null,
+            "125"
+          ],
+          [
+            "pht",
+            "raw",
+            "raw"
+          ],
+          [
+            "pht",
+            "raw",
+            "120"
+          ],
+          [
+            "pht",
+            "raw",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "120"
+          ],
+          [
+            "pht",
+            "125",
+            "125"
+          ],
+          [
+            "pht",
+            "120",
+            "raw"
+          ],
+          [
+            "pht",
+            "125",
+            "raw"
+          ]
+        ],
+        "refit_published": true
+      },
+      "weight_files_hashed": 480
+    }
+  },
+  "endpoint_conditions": 52,
+  "primary_combinations": 44,
+  "supplemental_combinations": 8,
+  "score_columns": 3,
+  "strictly_prefix_based": true
+}
