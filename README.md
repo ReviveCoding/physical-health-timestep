@@ -20,6 +20,10 @@ Across the 100 test engines, the endpoint RMSE is 10.4163 cycles with the evalua
 
 ## How PHT works
 
+![Training and inference for one PHT model, with observed predictions for FD001 engines 003 and 036.](docs/figures/pht-algorithm.svg)
+
+[Download the figure as a PDF](docs/figures/pht-algorithm.pdf) · [Download the vector drawing](docs/figures/pht-algorithm.svg)
+
 | Stage | What the network learns | How its output is used |
 | --- | --- | --- |
 | F · Reference clock | Predict the recorded cycle from sensor measurements, operating settings and known RUL on the longest-lived training engines. | Apply F to the full history of every training engine. Its final PHT anchors that engine’s timeline. |
