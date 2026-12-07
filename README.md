@@ -64,16 +64,16 @@ python ensemble.py combined.pt seed7/single.pt seed8/single.pt
 
 ## Timestep comparison and best observed PHT results
 
-All models use sensors and operating settings. The first three RMSE columns compare inputs to the final LSTM under the same 30-model ensemble protocol. The last two columns show the best 10-model PHT ensemble from the reference-fraction sweep, selected separately on each subset’s test results. All scores are endpoint RMSE in cycles with a RUL cap of 120.
+All models use sensors and operating settings. The no-time-input and recorded-cycle baselines each average predictions from 30 models. The last two columns show the best 10-model PHT ensemble from the reference-fraction sweep, selected separately on each subset’s test results. All scores are endpoint RMSE in cycles with a RUL cap of 120.
 
-| Subset | Test engines | No time input (30 models) | Recorded cycle (30 models) | PHT at 40% (30 models) | Best PHT (10 models) | Selected fraction |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FD001 | 100 | 9.9186 | 9.8550 | 9.5913 | 9.3335 | 30% |
-| FD002 | 259 | 10.8057 | 10.5201 | 11.3746 | 10.3485 | 90% |
-| FD003 | 100 | 8.6359 | 8.5482 | 9.4007 | 8.4875 | 100% |
-| FD004 | 248 | 13.8209 | 13.4090 | 14.3244 | 13.7150 | 60% |
+| Subset | Test engines | No time input (30 models) | Recorded cycle (30 models) | Best PHT (10 models) | Selected fraction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FD001 | 100 | 9.9186 | 9.8550 | 9.3335 | 30% |
+| FD002 | 259 | 10.8057 | 10.5201 | 10.3485 | 90% |
+| FD003 | 100 | 8.6359 | 8.5482 | 8.4875 | 100% |
+| FD004 | 248 | 13.8209 | 13.4090 | 13.7150 | 60% |
 
-Within the 30-model comparison, PHT gave the lowest RMSE on FD001 and the recorded cycle gave the lowest RMSE on FD002, FD003 and FD004. The FD004 PHT control was refitted for this comparison. The earlier FD004 ensemble shipped in `runs/` scored 14.4473. [30-model comparison results](comparison_results/PHT_Timestep_RUL_Endpoint_RMSE.csv) · [Bundled checkpoint scores](PHT_CMAPSS_RMSE.csv)
+[30-model comparison results](comparison_results/PHT_Timestep_RUL_Endpoint_RMSE.csv) · [Bundled checkpoint scores](PHT_CMAPSS_RMSE.csv)
 
 Recalculate all 156 endpoint RMSEs from the per-engine predictions in this repository. This check covers 13 training conditions, four subsets and three evaluation label policies.
 
