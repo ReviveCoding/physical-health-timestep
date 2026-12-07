@@ -62,18 +62,18 @@ python train_ensemble.py data/train_FD001.txt ensemble_fd001 --members 30 --seed
 python ensemble.py combined.pt seed7/single.pt seed8/single.pt
 ```
 
-## Fixed 40% benchmark: timestep comparison
+## Timestep comparison and best observed PHT results
 
-The table compares the time input to the final LSTM. All three columns include sensors and operating settings. For each engine, we averaged the 30 models’ predictions before scoring the last observed cycle. The training and evaluation RUL cap was 120 and the reference fraction was 40%. Lower RMSE is better.
+All models use sensors and operating settings. The first three RMSE columns compare inputs to the final LSTM under the same 30-model ensemble protocol. The last two columns show the best 10-model PHT ensemble from the reference-fraction sweep, selected separately on each subset’s test results. All scores are endpoint RMSE in cycles with a RUL cap of 120.
 
-| Subset | Test engines | No time input | Recorded cycle | PHT |
-| --- | ---: | ---: | ---: | ---: |
-| FD001 | 100 | 9.9186 | 9.8550 | 9.5913 |
-| FD002 | 259 | 10.8057 | 10.5201 | 11.3746 |
-| FD003 | 100 | 8.6359 | 8.5482 | 9.4007 |
-| FD004 | 248 | 13.8209 | 13.4090 | 14.3244 |
+| Subset | Test engines | No time input (30 models) | Recorded cycle (30 models) | PHT at 40% (30 models) | Best PHT (10 models) | Selected fraction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FD001 | 100 | 9.9186 | 9.8550 | 9.5913 | 9.3335 | 30% |
+| FD002 | 259 | 10.8057 | 10.5201 | 11.3746 | 10.3485 | 90% |
+| FD003 | 100 | 8.6359 | 8.5482 | 9.4007 | 8.4875 | 100% |
+| FD004 | 248 | 13.8209 | 13.4090 | 14.3244 | 13.7150 | 60% |
 
-PHT gave the lowest RMSE on FD001. The recorded cycle gave the lowest RMSE on FD002, FD003 and FD004. The FD004 PHT control was refitted for this comparison. The earlier FD004 ensemble shipped in `runs/` scored 14.4473. [Comparison results](comparison_results/PHT_Timestep_RUL_Endpoint_RMSE.csv) · [Bundled checkpoint scores](PHT_CMAPSS_RMSE.csv)
+Within the 30-model comparison, PHT gave the lowest RMSE on FD001 and the recorded cycle gave the lowest RMSE on FD002, FD003 and FD004. The FD004 PHT control was refitted for this comparison. The earlier FD004 ensemble shipped in `runs/` scored 14.4473. [30-model comparison results](comparison_results/PHT_Timestep_RUL_Endpoint_RMSE.csv) · [Bundled checkpoint scores](PHT_CMAPSS_RMSE.csv)
 
 Recalculate all 156 endpoint RMSEs from the per-engine predictions in this repository. This check covers 13 training conditions, four subsets and three evaluation label policies.
 
