@@ -4,6 +4,19 @@ Two engines at the same recorded cycle can be at different stages of degradation
 
 [Paper](https://doi.org/10.1016/j.ress.2022.108717) · [Model and benchmark guide](MODEL.md) · [Pretrained model](https://github.com/ReviveCoding/physical-health-timestep/releases/tag/v0.1.0) · [Test runs](https://github.com/ReviveCoding/physical-health-timestep/actions/workflows/tests.yml)
 
+## Best observed C-MAPSS results
+
+Endpoint RUL RMSE in cycles on the official test engines (lower is better). For each subset, the table shows the lowest observed RMSE across ten reference fractions (10% to 100% in 10-point steps). Fractions were selected on the test results and can differ between the single model and the ensemble.
+
+| Subset | Single model (mean RMSE) | Reference fraction | 10-model ensemble RMSE | Reference fraction |
+| --- | ---: | ---: | ---: | ---: |
+| FD001 | 10.3854 | 30% | 9.3335 | 30% |
+| FD002 | 12.7923 | 80% | 10.3485 | 90% |
+| FD003 | 9.3802 | 100% | 8.4875 | 100% |
+| FD004 | 15.4693 | 90% | 13.7150 | 60% |
+
+Each fraction used the same ten seeds (7–16), with 360 epochs per stage and a RUL cap of 120 cycles. The single-model column averages the ten seed-level RMSEs. The ensemble column averages the ten predictions for each engine before computing RMSE.
+
 ## Reproduce a prediction
 
 The FD001 release contains a single PHT trained with seed 7. To reproduce its score, save the checkpoint ZIP in the repository root and run the following commands with Python 3.12. The data helper downloads the 11.85 MiB NASA C-MAPSS archive and extracts the 5.48 MiB FD001 subset. [Download the FD001 checkpoint](https://github.com/ReviveCoding/physical-health-timestep/releases/download/v0.1.0/pht-FD001-single-seed7.zip)
@@ -49,7 +62,7 @@ python train_ensemble.py data/train_FD001.txt ensemble_fd001 --members 30 --seed
 python ensemble.py combined.pt seed7/single.pt seed8/single.pt
 ```
 
-## C-MAPSS results
+## Fixed 40% benchmark: timestep comparison
 
 The table compares the time input to the final LSTM. All three columns include sensors and operating settings. For each engine, we averaged the 30 models’ predictions before scoring the last observed cycle. The training and evaluation RUL cap was 120 and the reference fraction was 40%. Lower RMSE is better.
 
