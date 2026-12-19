@@ -17,6 +17,15 @@ Endpoint RUL RMSE in cycles on the official test engines (lower is better). For 
 
 Each fraction used the same ten seeds (7–16), with 360 epochs per stage and a RUL cap of 120 cycles. The single-model column averages the ten seed-level RMSEs. The ensemble column averages the ten predictions for each engine before computing RMSE.
 
+## Which script should I run?
+
+| Goal | Entry points | Inputs |
+|---|---|---|
+| Recalculate 156 comparison scores | [verify_results.py](comparison_results/verify_results.py) | Committed per-engine predictions and NumPy |
+| Score the FD001 single model | [prepare_data.py](prepare_data.py), [predict.py](predict.py), [score.py](score.py) | FD001 test data, labels and the seed 7 release checkpoint |
+| Replay the four-subset benchmark | [run_cmapss.py](run_cmapss.py) with `--evaluate-only`, then [verify_benchmark.py](verify_benchmark.py) | All four subsets and the bundled ensembles |
+| Fit new models | [run_cmapss.py](run_cmapss.py) or [train_ensemble.py](train_ensemble.py) | Training data and a separate output directory |
+
 ## Reproduce a prediction
 
 The FD001 release contains a single PHT trained with seed 7. To reproduce its score, save the checkpoint ZIP in the repository root and run the following commands with Python 3.12. The data helper downloads the 11.85 MiB NASA C-MAPSS archive and extracts the 5.48 MiB FD001 subset. [Download the FD001 checkpoint](https://github.com/ReviveCoding/physical-health-timestep/releases/download/v0.1.0/pht-FD001-single-seed7.zip)
