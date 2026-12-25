@@ -45,7 +45,7 @@ from storage import write_json
 UNITS = CONFIG = CACHE = FIT_ID = None
 try:
     TRIM = ctypes.CDLL(None).malloc_trim
-except AttributeError:
+except (AttributeError, OSError, TypeError):
     TRIM = None
 
 
