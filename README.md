@@ -4,6 +4,8 @@ Two engines at the same recorded cycle can be at different stages of degradation
 
 [Paper](https://doi.org/10.1016/j.ress.2022.108717) · [Model and benchmark guide](MODEL.md) · [Pretrained model](https://github.com/ReviveCoding/physical-health-timestep/releases/tag/v0.1.0) · [Test runs](https://github.com/ReviveCoding/physical-health-timestep/actions/workflows/tests.yml)
 
+[Ensemble weights and replay](WEIGHTS.md) · [Releases](https://github.com/ReviveCoding/physical-health-timestep/releases/tag/weights-v0.1.0)
+
 ## Best observed C-MAPSS results
 
 Endpoint RUL RMSE in cycles on the official test engines (lower is better). For each subset, the table shows the lowest observed RMSE across ten reference fractions (10% to 100% in 10-point steps). Fractions were selected on the test results and can differ between the single model and the ensemble.
