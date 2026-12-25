@@ -1,0 +1,192 @@
+% Build with pdfLaTeX. All tables and references are embedded.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,mathpazo}
+\usepackage[scaled=.92]{helvet}
+\usepackage{courier,geometry,booktabs,tabularx,xcolor,graphicx,hyperref}
+\geometry{top=1.08in,bottom=1.02in,left=1.04in,right=1.04in,headheight=16pt,headsep=23pt,footskip=34pt}
+\definecolor{Ink}{HTML}{162F46}
+\definecolor{Teal}{HTML}{006E68}
+\definecolor{Mist}{HTML}{EDF5F3}
+\definecolor{Muted}{HTML}{455D6A}
+\hypersetup{pdftitle={Separating the health clock from the remaining-life target},pdfauthor={Jinwoo Bae},colorlinks=true,urlcolor=Teal,linkcolor=Teal,pdfdisplaydoctitle=true}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4.5pt}
+\raggedbottom
+\setlength{\emergencystretch}{3em}
+\newcommand{\sub}[1]{\par\medskip{\large\bfseries\sffamily\color{Ink}#1\par}\nobreak}
+\newcommand{\kicker}[1]{{\sffamily\bfseries\small\color{Teal}#1\par}\nobreak}
+\newcommand{\chaptertitle}[2]{\newpage\pdfbookmark[0]{#2}{part\thepage}\kicker{#1}\vspace{1pt}{\raggedright\color{Ink}\sffamily\fontsize{21}{24}\selectfont\bfseries #2\par}\vspace{5pt}}
+\newcommand{\mathline}[1]{\par\begingroup
+\setlength{\fboxsep}{9pt}\sbox0{$\displaystyle #1$}
+\colorbox{Mist}{\makebox[\dimexpr\linewidth-2\fboxsep\relax][c]{\color{Ink}\ifdim\wd0>.92\linewidth\resizebox{.92\linewidth}{!}{\usebox0}\else\usebox0\fi}}\par\endgroup}
+\newcommand{\entry}[2]{\par\noindent\hangindent=2.7em\hangafter=1\makebox[2.7em][l]{\textsf{\bfseries\color{Muted}#1}}#2\par}
+\makeatletter
+\def\ps@research{\def\@oddhead{\hbox to\textwidth{\color{Teal}\rule{15pt}{3pt}\hspace{7pt}\small\sffamily\bfseries RESEARCH\hfill\color{Muted}\footnotesize physical-health-timestep}}
+\def\@oddfoot{\hbox to\textwidth{\sffamily\footnotesize\color{Muted}Jinwoo Bae\hfill Technical report\quad\textcolor{Teal}{\bfseries\thepage}}}
+\let\@evenhead\@oddhead\let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{research}
+\begin{document}
+\color{Ink}
+\linespread{1.075}\selectfont
+
+
+\pdfbookmark[0]{Separating the health clock from the remaining-life target}{opening}
+
+\kicker{01\quad RESEARCH QUESTION}
+
+{\raggedright\fontsize{25}{28}\selectfont\sffamily\bfseries Separating the health clock from the remaining-life target\par}
+
+{\small\sffamily Jinwoo Bae\quad\textcolor{Muted}{25 December 2026}\par}
+
+\textcolor{Teal}{\rule{\linewidth}{.9pt}}
+
+The C-MAPSS comparison changes the time input, the training target and the evaluation target separately. A large gain after capping remaining useful life (RUL) can otherwise be mistaken for evidence that a learned clock improved the sensor representation.
+
+\sub{Main finding}
+
+A comparison of time inputs depends on how the 30 fitted networks are combined. A model family can have larger individual errors yet lower ensemble error if its members make less correlated mistakes.
+
+\sub{From a complete run to an observed prefix}
+
+F learns recorded cycle from sensors, settings and known RUL on the longest-running 40\% of training engines. Its endpoint estimate anchors the aligned history for each training unit. G estimates the aligned time from observed inputs. H predicts RUL using the condition-specific inputs. A test engine supplies observations only through its cutoff. Its true endpoint RUL is reserved for scoring.
+
+The comparison uses 30 seeds from 7 through 36, 360 epochs per stage and a common H architecture with a 35-unit unidirectional LSTM, 50-unit linear layer and dropout 0.5. Each engine contributes one endpoint. Average predictions across models before computing the root mean squared endpoint error. Averaging model RMSEs would give a different quantity.
+
+\medskip
+
+\par\begingroup\sffamily\footnotesize\setlength{\parskip}{0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\dimexpr\linewidth-18pt\relax}>{\raggedright\arraybackslash}p{0.4\dimexpr\linewidth-18pt\relax}>{\raggedright\arraybackslash}p{0.24\dimexpr\linewidth-18pt\relax}@{}}
+\toprule
+\bfseries\color{Teal} Comparison & \bfseries\color{Teal} Endpoint & \bfseries\color{Teal} Study scope \\
+\midrule
+Matched F, G and H variants & Endpoint RMSE in cycles & Four subsets \\
+\bottomrule
+\end{tabular}\par\endgroup
+
+\vfill{\small\sffamily\color{Muted}Source revision\quad\href{https://github.com/ReviveCoding/physical-health-timestep/tree/5441ffe131b3e046a9397b62285d45a9fdb6e1c3}{\texttt{5441ffe131b3}}\hfill Recorded evidence \enspace 2\quad Analysis \enspace 3\quad Audit \enspace 4\par}
+
+\normalsize
+
+\chaptertitle{02\quad EVIDENCE}{Experimental record}
+
+\begingroup 
+
+\sub{Matched 120-cycle evaluation}
+
+H trains against a 120-cycle cap in every row. The two PHT rows differ only in the RUL target supplied to the reference clock.
+
+\par\begingroup\sffamily\footnotesize\setlength{\parskip}{0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.35354\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.16162\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.16162\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.16162\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.16162\dimexpr\linewidth-36pt\relax}@{}}
+\toprule
+\bfseries\color{Teal} Time input & \bfseries\color{Teal} FD001 & \bfseries\color{Teal} FD002 & \bfseries\color{Teal} FD003 & \bfseries\color{Teal} FD004 \\
+\midrule
+Sensors and settings alone & 9.919 & 10.806 & 8.636 & 13.821 \\
+Recorded cycle & 9.855 & 10.520 & 8.548 & 13.409 \\
+PHT, uncapped F & 9.604 & 11.045 & 9.721 & 14.435 \\
+PHT, capped F & 9.591 & 11.375 & 9.401 & 14.324 \\
+\bottomrule
+\end{tabular}\par\endgroup
+
+PHT has the smallest error on FD001. Recorded cycle leads the other three subsets. With evaluation fixed at 120, capping H alone lowered PHT error by 8.87 to 24.16 cycles across subsets. The additional F cap changed error by at most 0.33 cycles in absolute value. FD002 replication preserved the ordering of recorded cycle (10.618) and capped-F PHT (11.318).
+
+\sub{Numerical check}
+
+\mathline{11.375-10.520=0.855,\quad 11.318-10.618=0.700}
+
+Both FD002 differences favor the cycle input. The magnitudes come from different runs. The comparison across runs tests the stability of the ordering and should not be used as a within-seed contrast.
+
+\endgroup
+
+\chaptertitle{03\quad ANALYSIS}{Why averaging predictions changes the error}
+
+For engine $i$ let $f_{is}$ be the endpoint forecast from seed $s$, $y_i$ the target under the evaluation cap, and $\bar f_i$ the mean over $S$ members. Use the same engines in every seed and take one observation per engine.
+
+\sub{Proposition}
+
+The gap between mean member MSE and ensemble MSE equals the mean within-engine variance of member predictions using divisor $S$.
+
+\mathline{\frac1{nS}\sum_{i,s}(f_{is}-y_i)^2=\frac1n\sum_i(\bar f_i-y_i)^2+\frac1{nS}\sum_{i,s}(f_{is}-\bar f_i)^2 .}
+
+\textbf{Derivation.} Split each error into its deviation from the member mean and the mean error. The cross term vanishes after summing over seeds. Apply the square root only after summing the squared engine errors. The table of ensemble RMSEs alone cannot recover the mean individual RMSE or the diversity term.
+
+\sub{Computed contrasts}
+
+\par\begingroup\sffamily\small\setlength{\parskip}{0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.34\dimexpr\linewidth-18pt\relax}>{\raggedright\arraybackslash}p{0.32\dimexpr\linewidth-18pt\relax}>{\raggedright\arraybackslash}p{0.34\dimexpr\linewidth-18pt\relax}@{}}
+\toprule
+\bfseries\color{Teal} Subset & \bfseries\color{Teal} Capped F minus cycle & \bfseries\color{Teal} Capped F minus uncapped F \\
+\midrule
+FD001 & \ensuremath{-}0.264 & \ensuremath{-}0.013 \\
+FD002 & 0.855 & 0.33 \\
+FD003 & 0.853 & \ensuremath{-}0.32 \\
+FD004 & 0.915 & \ensuremath{-}0.111 \\
+\bottomrule
+\end{tabular}\par\endgroup
+
+Negative entries favor the capped reference clock. The largest penalty against recorded cycle is 0.915 cycles on FD004. The largest effect of changing the F target is the 0.330-cycle increase on FD002. Neither contrast changes the H cap.
+
+\chaptertitle{04\quad VERIFICATION}{Training variation and evaluation variation}
+
+\kicker{Audit unit\quad seed and engine endpoint}
+
+Sort each seed by engine ID before combining forecasts. Verify that G sees no endpoint label and that alignment on complete trajectories is confined to training. Recalculate both sides of the identity on the prediction matrix. Report the independent FD002 run separately from the original members.
+
+\sub{Statistical considerations}
+
+Reusing one evaluation panel across training seeds creates two sources of uncertainty. A paired change on unit $i$ under fit $s$ can reflect a difficult unit, a favorable fit or their interaction. Consider the diagnostic crossed-effects model
+
+\mathline{D_{si}=\mu+A_s+B_i+E_{si},\qquad \operatorname{Var}(\bar D)=\frac{\sigma_A^2}{S}+\frac{\sigma_B^2}{N}+\frac{\sigma_E^2}{SN}.}
+
+The variance expression follows when the three centered effects are mutually independent and independent across their own indices. Each fit effect enters the grand mean with weight $1/S$, each unit effect with weight $1/N$ and each residual with weight $1/(SN)$. New fits reduce the first component while leaving the second unchanged.
+
+This model applies directly to additive differences. For nonlinear metrics, rebuild each metric after resampling the units and use identical unit draws across fits. Report the distribution across fits separately. With only a few seeds, fitting all variance components can itself be unstable. A leave-one-fit-out comparison measures leverage without assuming normal seed effects.
+
+\sub{Reproduction and selection}
+
+Run {\small\texttt{python comparison\_results/\allowbreak{}verify\_results.py}} to recompute 156 scores from stored predictions. The separate ten-model reference-fraction sweep chose fractions after inspecting test scores. Its minima describe the explored configurations and should remain separate from the fixed-fraction comparison.
+
+\chaptertitle{05\quad SOURCES}{Evidence and references}
+
+\sub{physical-health-timestep}
+
+{\small\sffamily\color{Muted}The repository links below identify the evidence revision. The additional calculations on pages 2 and 3 use the stated inputs and assumptions.\par}
+
+\begingroup\small\raggedright
+
+\entry{R1}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/README.md}{Project documentation}}
+
+\entry{R2}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/comparison_results/PHT_Timestep_RUL_Endpoint_RMSE.csv}{comparison\_\allowbreak{}results/\allowbreak{}PHT\_\allowbreak{}Timestep\_\allowbreak{}RUL\_\allowbreak{}Endpoint\_\allowbreak{}RMSE.csv}}
+
+\entry{R3}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/comparison_results/FD002_independent_replication.csv}{comparison\_\allowbreak{}results/\allowbreak{}FD002\_\allowbreak{}independent\_\allowbreak{}replication.csv}}
+
+\entry{R4}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/comparison_results/README.md}{comparison\_\allowbreak{}results/\allowbreak{}README.md}}
+
+\entry{R5}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/comparison_results/verify_results.py}{comparison\_\allowbreak{}results/\allowbreak{}verify\_\allowbreak{}results.py}}
+
+\endgroup
+
+\sub{Methods and data}
+
+Bae and Xi [M1] describe the health-time construction. NASA [M2] documents the family of simulated degradation data. The error definitions [M3] clarify the order of aggregation. The present cap and seed comparisons refer to the repository experiment.
+
+\begingroup\small\raggedright
+
+\entry{M1}{\href{https://doi.org/10.1016/j.ress.2022.108717}{J. Bae and Z. Xi (2022). Learning of physical health timestep using the LSTM network for remaining useful life estimation. Reliability Engineering and System Safety. 10.1016/j.ress.2022.108717}}
+
+\entry{M2}{\href{https://data.nasa.gov/dataset/cmapss-jet-engine-simulated-data}{NASA. C-MAPSS Jet Engine Simulated Data. NASA Open Data Portal.}}
+
+\entry{M3}{\href{https://otexts.com/fpp3/accuracy.html}{R. J. Hyndman and G. Athanasopoulos (2021). Evaluating point forecast accuracy. Forecasting: Principles and Practice, 3rd ed., section 5.8.}}
+
+\entry{M4}{\href{https://doi.org/10.1214/aos/1176344552}{B. Efron (1979). Bootstrap Methods: Another Look at the Jackknife. Annals of Statistics. 10.1214/aos/1176344552}}
+
+\endgroup
+
+\vfill\textcolor{Teal}{\rule{\linewidth}{.5pt}}
+
+{\small\sffamily\href{https://github.com/ReviveCoding/physical-health-timestep}{ReviveCoding / physical-health-timestep}\par}
+
+\end{document}

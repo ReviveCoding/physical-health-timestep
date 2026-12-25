@@ -104,3 +104,7 @@ python verify_benchmark.py data runs
 ## Citation
 
 Jinwoo Bae and Zhimin Xi (2022). “Learning of physical health timestep using the LSTM network for remaining useful life estimation.” Reliability Engineering & System Safety, 226, 108717. [DOI](https://doi.org/10.1016/j.ress.2022.108717) · [Citation metadata](CITATION.cff)
+
+## Technical report
+
+[PDF](TECHNICAL_REPORT.pdf) · [LaTeX source](TECHNICAL_REPORT.tex) · [Short report](TECHNICAL_REPORT.md)
