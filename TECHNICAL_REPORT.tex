@@ -16,27 +16,33 @@
 \setlength{\tabcolsep}{4.5pt}
 \raggedbottom
 \setlength{\emergencystretch}{3em}
-\newcommand{\sub}[1]{\par\medskip{\large\bfseries\sffamily\color{Ink}#1\par}\nobreak}
+\newcommand{\sub}[1]{\subsection{#1}}
 \newcommand{\kicker}[1]{{\sffamily\bfseries\small\color{Teal}#1\par}\nobreak}
-\newcommand{\chaptertitle}[2]{\newpage\pdfbookmark[0]{#2}{part\thepage}\kicker{#1}\vspace{1pt}{\raggedright\color{Ink}\sffamily\fontsize{21}{24}\selectfont\bfseries #2\par}\vspace{5pt}}
+
 \newcommand{\mathline}[1]{\par\begingroup
 \setlength{\fboxsep}{9pt}\sbox0{$\displaystyle #1$}
 \colorbox{Mist}{\makebox[\dimexpr\linewidth-2\fboxsep\relax][c]{\color{Ink}\ifdim\wd0>.92\linewidth\resizebox{.92\linewidth}{!}{\usebox0}\else\usebox0\fi}}\par\endgroup}
 \newcommand{\entry}[2]{\par\noindent\hangindent=2.7em\hangafter=1\makebox[2.7em][l]{\textsf{\bfseries\color{Muted}#1}}#2\par}
+\setcounter{secnumdepth}{1}
+\clubpenalty=7000\widowpenalty=7000\displaywidowpenalty=7000
 \makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{0pt}{-2.6ex plus -.6ex minus -.1ex}{.7ex}{\raggedright\color{Ink}\LARGE\sffamily\bfseries}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{0pt}{-1.6ex plus -.2ex}{.2ex}{\raggedright\color{Teal}\large\sffamily\bfseries}}
 \def\ps@research{\def\@oddhead{\hbox to\textwidth{\color{Teal}\rule{15pt}{3pt}\hspace{7pt}\small\sffamily\bfseries RESEARCH\hfill\color{Muted}\footnotesize physical-health-timestep}}
 \def\@oddfoot{\hbox to\textwidth{\sffamily\footnotesize\color{Muted}Jinwoo Bae\hfill Technical report\quad\textcolor{Teal}{\bfseries\thepage}}}
 \let\@evenhead\@oddhead\let\@evenfoot\@oddfoot}
 \makeatother
 \pagestyle{research}
 \begin{document}
+
+
 \color{Ink}
 \linespread{1.075}\selectfont
 
 
 \pdfbookmark[0]{Separating the health clock from the remaining-life target}{opening}
 
-\kicker{01\quad RESEARCH QUESTION}
+\kicker{RESEARCH QUESTION}
 
 {\raggedright\fontsize{25}{28}\selectfont\sffamily\bfseries Separating the health clock from the remaining-life target\par}
 
@@ -46,11 +52,11 @@
 
 The C-MAPSS comparison changes the time input, the training target and the evaluation target separately. A large gain after capping remaining useful life (RUL) can otherwise be mistaken for evidence that a learned clock improved the sensor representation.
 
-\sub{Main finding}
+\textsf{\bfseries\color{Teal}Principal finding.}\enspace
 
 A comparison of time inputs depends on how the 30 fitted networks are combined. A model family can have larger individual errors yet lower ensemble error if its members make less correlated mistakes.
 
-\sub{From a complete run to an observed prefix}
+\section{From a complete run to an observed prefix}
 
 F learns recorded cycle from sensors, settings and known RUL on the longest-running 40\% of training engines. Its endpoint estimate anchors the aligned history for each training unit. G estimates the aligned time from observed inputs. H predicts RUL using the condition-specific inputs. A test engine supplies observations only through its cutoff. Its true endpoint RUL is reserved for scoring.
 
@@ -67,11 +73,60 @@ Matched F, G and H variants & Endpoint RMSE in cycles & Four subsets \\
 \bottomrule
 \end{tabular}\par\endgroup
 
-\vfill{\small\sffamily\color{Muted}Source revision\quad\href{https://github.com/ReviveCoding/physical-health-timestep/tree/5441ffe131b3e046a9397b62285d45a9fdb6e1c3}{\texttt{5441ffe131b3}}\hfill Recorded evidence \enspace 2\quad Analysis \enspace 3\quad Audit \enspace 4\par}
+
 
 \normalsize
 
-\chaptertitle{02\quad EVIDENCE}{Experimental record}
+
+
+\section{Separating the training targets from the evaluation cap}
+
+\subsection{The information path through three networks}
+
+The four subsets contribute 44 core conditions and eight additional controls, for 52 subset-condition combinations. Each condition uses 30 models (seeds 7 through 36) and 360 epochs per stage. Models train and predict on CPU in float32. Ensemble averaging and RMSE use float64. Every model takes sensors and operating settings as inputs. RMSE is in cycles, with lower values indicating smaller errors.
+
+LT is the engine's recorded operating cycle. PHT places the engine's history on a common time axis learned from training runs. F fits the longest-running 40\% of engines with complete histories and known RUL and estimates the endpoint PHT for every training engine. G estimates PHT from an observed history. H uses the inputs in the corresponding condition to predict RUL. Each test prediction uses sensors, operating settings and recorded cycles through its own cutoff.
+
+Write $x_{it}$ for the sensor history through cycle $t$, $y_{it}$ for the known training remaining life and $c_F,c_H$ for the respective training caps. Let $u_c(y)=\min(y,c)$ with $u_\infty(y)=y$. The clock construction uses labeled training histories for F. At inference a history-ending estimate must be computable from its prefix. In abstract notation
+
+\mathline{z^F_{it}=F(x_{i,1:t},u_{c_F}(y_{it})),\quad \hat z_{it}=G(x_{i,1:t}),\quad \hat y_{it}=H(x_{i,1:t},\hat z_{i,1:t}).}
+
+This displays the supervision boundary. The actual training alignment derives the reference clock from the F fit. G learns the resulting clock on training data. A reference computed using the eventual test lifetime would change the prediction problem, even if H saw only one cycle. An independent prefix replay truncates the raw history before constructing any input and compares the final prediction with the stored output at that cycle.
+
+\subsection{Network and optimizer contract}
+
+The cap applies to the known RUL supplied to F and the target used by H. G's PHT targets and the model predictions retain their full range. Each unidirectional network uses its own training-set normalization and minimizes standardized MSE over observed timesteps.
+
+Training uses known RUL as an input to F and as the target for H. G learns from the PHT derived from labeled training runs. On test engines, score.py reads the official endpoint RUL only after predictions have been saved. Use predict.py --observed-steps to predict at an earlier point. G estimates a new anchor from that prefix.
+
+Each stage has one unidirectional LSTM with 35 hidden units, a 50-unit linear layer, dropout of 0.5 and one linear output. Adam uses a learning rate of 0.003, $\beta_1$ = 0.9, $\beta_2$ = 0.999, $\epsilon$ = 1e-8 and zero weight decay. Each epoch shuffles full engine histories in batches of 16. Right padding is excluded from standardized MSE. Each stage fits input minima and ranges and the target mean and population standard deviation on its own training data. Constant inputs use a scale of 1. Training and weights use float32. Ensemble predictions are averaged at higher precision. The reference count is the floor of the fraction times the number of training engines, with a minimum of one. Ties in observed duration are broken by engine ID as a string.
+
+\subsection{The complete endpoint comparison at evaluation cap 120}
+
+\par\begingroup\sffamily\footnotesize\setlength{\parskip}{0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.32\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.17\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.17\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.17\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.17\dimexpr\linewidth-36pt\relax}@{}}
+\toprule
+\bfseries\color{Teal} Input and training target & \bfseries\color{Teal} FD001 & \bfseries\color{Teal} FD002 & \bfseries\color{Teal} FD003 & \bfseries\color{Teal} FD004 \\
+\midrule
+sensors-hraw & 21.533 & 22.060 & 30.743 & 42.387 \\
+sensors-h120 & 9.919 & 10.806 & 8.636 & 13.821 \\
+sensors-h125 & 10.338 & 10.937 & 9.074 & 14.001 \\
+lt-hraw & 21.373 & 24.171 & 32.455 & 41.284 \\
+lt-h120 & 9.855 & 10.520 & 8.548 & 13.409 \\
+lt-h125 & 10.251 & 10.976 & 8.811 & 13.999 \\
+pht-fraw-hraw & 18.473 & 21.745 & 31.556 & 38.599 \\
+pht-fraw-h120 & 9.604 & 11.045 & 9.721 & 14.435 \\
+pht-fraw-h125 & 10.123 & 11.275 & 10.327 & 14.714 \\
+pht-f120-h120 & 9.591 & 11.375 & 9.401 & 14.324 \\
+pht-f125-h125 & 10.201 & 11.291 & 9.743 & 14.464 \\
+pht-f120-hraw & 17.692 & 20.704 & 35.806 & 39.804 \\
+pht-f125-hraw & 17.002 & 19.922 & 35.859 & 38.906 \\
+\bottomrule
+\end{tabular}\par\endgroup
+
+The suffix h specifies H training labels and f specifies the RUL input to F. Raw means uncapped. The two single-stage input controls vary the H target without fitting F. Within a fixed prediction row the evaluation cap changes only the scoring label. Moving between training rows can change both the predictor and the target it learned.
+
+\section{Results for the specified comparison}
 
 \begingroup 
 
@@ -101,7 +156,70 @@ Both FD002 differences favor the cycle input. The magnitudes come from different
 
 \endgroup
 
-\chaptertitle{03\quad ANALYSIS}{Why averaging predictions changes the error}
+
+
+\section{Separating the two sources of a cap effect}
+
+Let $R_{ab}$ be endpoint RMSE at a fixed evaluation cap, where $a$ indicates training F with a cap and $b$ does the same for H. The difference between the H effects under the two F settings is
+
+\mathline{I=(R_{11}-R_{10})-(R_{01}-R_{00}).}
+
+Because both main effects cancel, $I=0$ under an additive two-factor representation of RMSE. This identity is on the root-error scale. The same calculation using MSE need not have the same sign. Use the same engine samples in all four cells of a resample. Computing four independent intervals would discard positive or negative covariance across the common engines.
+
+\par\begingroup\sffamily\footnotesize\setlength{\parskip}{0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.2\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.2\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.2\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.2\dimexpr\linewidth-36pt\relax}>{\raggedright\arraybackslash}p{0.2\dimexpr\linewidth-36pt\relax}@{}}
+\toprule
+\bfseries\color{Teal} Set & \bfseries\color{Teal} Fit cap & \bfseries\color{Teal} Interaction & \bfseries\color{Teal} Lower & \bfseries\color{Teal} Upper \\
+\midrule
+FD001 & 120 & 0.7687 & \ensuremath{-}0.2126 & 1.6753 \\
+FD001 & 125 & 1.5492 & 0.4329 & 2.5295 \\
+FD002 & 120 & 1.3712 & 0.7208 & 1.9933 \\
+FD002 & 125 & 1.8379 & 1.1348 & 2.5537 \\
+FD003 & 120 & \ensuremath{-}4.5711 & \ensuremath{-}7.0754 & \ensuremath{-}2.3220 \\
+FD003 & 125 & \ensuremath{-}4.8868 & \ensuremath{-}7.8604 & \ensuremath{-}2.3841 \\
+FD004 & 120 & \ensuremath{-}1.3159 & \ensuremath{-}2.4435 & \ensuremath{-}0.1671 \\
+FD004 & 125 & \ensuremath{-}0.5580 & \ensuremath{-}1.6661 & 0.6667 \\
+\bottomrule
+\end{tabular}\par\endgroup
+
+On FD002 at cap 120 the interaction is positive. Capping H helps less once the F training label is already capped. FD003 shows the opposite pattern. The direction varies even when the H architecture and evaluation rule are shared. The table reproduces the endpoint interaction file. Other scopes, including all recorded cycles, weight engine histories differently.
+
+\subsection{Independent FD002 repeat}
+
+\par\begingroup\sffamily\footnotesize\setlength{\parskip}{0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.37\dimexpr\linewidth-27pt\relax}>{\raggedright\arraybackslash}p{0.18\dimexpr\linewidth-27pt\relax}>{\raggedright\arraybackslash}p{0.25\dimexpr\linewidth-27pt\relax}>{\raggedright\arraybackslash}p{0.2\dimexpr\linewidth-27pt\relax}@{}}
+\toprule
+\bfseries\color{Teal} FD002 model & \bfseries\color{Teal} Original & \bfseries\color{Teal} Independent & \bfseries\color{Teal} Change \\
+\midrule
+sensors-hraw & 22.0595 & 23.0114 & 0.9519 \\
+sensors-h120 & 10.8057 & 10.8980 & 0.0923 \\
+sensors-h125 & 10.9365 & 11.0908 & 0.1543 \\
+lt-hraw & 24.1706 & 23.9074 & \ensuremath{-}0.2632 \\
+lt-h120 & 10.5201 & 10.6179 & 0.0978 \\
+lt-h125 & 10.9762 & 10.8829 & \ensuremath{-}0.0934 \\
+pht-fraw-hraw & 21.7450 & 22.5141 & 0.7691 \\
+pht-fraw-h120 & 11.0446 & 10.9520 & \ensuremath{-}0.0926 \\
+pht-fraw-h125 & 11.2754 & 11.3216 & 0.0461 \\
+pht-f120-h120 & 11.3746 & 11.3177 & \ensuremath{-}0.0569 \\
+pht-f125-h125 & 11.2905 & 11.4771 & 0.1866 \\
+pht-f120-hraw & 20.7038 & 21.3956 & 0.6918 \\
+pht-f125-hraw & 19.9222 & 21.1896 & 1.2673 \\
+\bottomrule
+\end{tabular}\par\endgroup
+
+The independent repeat preserves the ordering between recorded cycle with capped H and PHT with capped F and H at 120. The original LT score is 10.5201 and the repeat gives 10.6179. The capped PHT score moves from 11.3749 to about 11.318. These are rerun differences in cycles under the recorded protocol, not additional independent fleets.
+
+\subsection{Why the lower cap changes some errors more than others}
+
+For fixed prediction $p$ and target $y>c$, subtract capped squared error from raw squared error. The result factors as
+
+\mathline{(p-y)^2-(p-c)^2=(y-c)(y+c-2p).}
+
+On long-life examples capping reduces the loss if $p$ is below the midpoint and increases it above. On examples already below the cap there is no difference. Therefore a lower RMSE at a shorter cap need not reflect improved estimation of long remaining life. Compare the same cap across predictors and reserve cross-cap differences for the sensitivity analysis.
+
+The study includes 275,730 individual seed predictions at test endpoints and 40,909,830 across all observed cycles. In 1,248 comparisons with independently truncated real histories, the largest difference from the all-cycle arrays was 0.000061 cycles. Recalculation covered all 468 RMSEs across the 52 training conditions, three evaluation label policies and three aggregation scopes.
+
+\section{Why averaging predictions changes the error}
 
 For engine $i$ let $f_{is}$ be the endpoint forecast from seed $s$, $y_i$ the target under the evaluation cap, and $\bar f_i$ the mean over $S$ members. Use the same engines in every seed and take one observation per engine.
 
@@ -129,33 +247,27 @@ FD004 & 0.915 & \ensuremath{-}0.111 \\
 
 Negative entries favor the capped reference clock. The largest penalty against recorded cycle is 0.915 cycles on FD004. The largest effect of changing the F target is the 0.330-cycle increase on FD002. Neither contrast changes the H cap.
 
-\chaptertitle{04\quad VERIFICATION}{Training variation and evaluation variation}
+
+
+\section{Reproducing the comparison}
 
 \kicker{Audit unit\quad seed and engine endpoint}
 
 Sort each seed by engine ID before combining forecasts. Verify that G sees no endpoint label and that alignment on complete trajectories is confined to training. Recalculate both sides of the identity on the prediction matrix. Report the independent FD002 run separately from the original members.
 
-\sub{Statistical considerations}
-
-Reusing one evaluation panel across training seeds creates two sources of uncertainty. A paired change on unit $i$ under fit $s$ can reflect a difficult unit, a favorable fit or their interaction. Consider the diagnostic crossed-effects model
-
-\mathline{D_{si}=\mu+A_s+B_i+E_{si},\qquad \operatorname{Var}(\bar D)=\frac{\sigma_A^2}{S}+\frac{\sigma_B^2}{N}+\frac{\sigma_E^2}{SN}.}
-
-The variance expression follows when the three centered effects are mutually independent and independent across their own indices. Each fit effect enters the grand mean with weight $1/S$, each unit effect with weight $1/N$ and each residual with weight $1/(SN)$. New fits reduce the first component while leaving the second unchanged.
-
-This model applies directly to additive differences. For nonlinear metrics, rebuild each metric after resampling the units and use identical unit draws across fits. Report the distribution across fits separately. With only a few seeds, fitting all variance components can itself be unstable. A leave-one-fit-out comparison measures leverage without assuming normal seed effects.
-
 \sub{Reproduction and selection}
 
 Run {\small\texttt{python comparison\_results/\allowbreak{}verify\_results.py}} to recompute 156 scores from stored predictions. The separate ten-model reference-fraction sweep chose fractions after inspecting test scores. Its minima describe the explored configurations and should remain separate from the fixed-fraction comparison.
 
-\chaptertitle{05\quad SOURCES}{Evidence and references}
 
-\sub{physical-health-timestep}
 
-{\small\sffamily\color{Muted}The repository links below identify the evidence revision. The additional calculations on pages 2 and 3 use the stated inputs and assumptions.\par}
+\section{Study records and references}
+
+\subsection{Source files at the evidence revision}
 
 \begingroup\small\raggedright
+
+
 
 \entry{R1}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/README.md}{Project documentation}}
 
@@ -167,13 +279,27 @@ Run {\small\texttt{python comparison\_results/\allowbreak{}verify\_results.py}} 
 
 \entry{R5}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/comparison_results/verify_results.py}{comparison\_\allowbreak{}results/\allowbreak{}verify\_\allowbreak{}results.py}}
 
+
+
+\entry{E1}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/MODEL.md}{MODEL.md}}
+
+\entry{E2}{\href{https://github.com/ReviveCoding/physical-health-timestep/blob/5441ffe131b3e046a9397b62285d45a9fdb6e1c3/comparison_results/cap_interactions.csv}{comparison\_\allowbreak{}results/\allowbreak{}cap\_\allowbreak{}interactions.csv}}
+
 \endgroup
 
-\sub{Methods and data}
+\subsection{Methods and data}
+
+
 
 Bae and Xi [M1] describe the health-time construction. NASA [M2] documents the family of simulated degradation data. The error definitions [M3] clarify the order of aggregation. The present cap and seed comparisons refer to the repository experiment.
 
+
+
+\textsf{\color{Teal}[S1]} The recurrent architecture has a forward information path. The separate prefix checks test how the surrounding preprocessing handles that boundary.
+
 \begingroup\small\raggedright
+
+
 
 \entry{M1}{\href{https://doi.org/10.1016/j.ress.2022.108717}{J. Bae and Z. Xi (2022). Learning of physical health timestep using the LSTM network for remaining useful life estimation. Reliability Engineering and System Safety. 10.1016/j.ress.2022.108717}}
 
@@ -183,9 +309,15 @@ Bae and Xi [M1] describe the health-time construction. NASA [M2] documents the f
 
 \entry{M4}{\href{https://doi.org/10.1214/aos/1176344552}{B. Efron (1979). Bootstrap Methods: Another Look at the Jackknife. Annals of Statistics. 10.1214/aos/1176344552}}
 
+
+
+\entry{S1}{\href{https://doi.org/10.1162/neco.1997.9.8.1735}{Sepp Hochreiter and Jürgen Schmidhuber (1997). Long short-term memory. Neural Computation 9, 1735-1780.}}
+
 \endgroup
 
-\vfill\textcolor{Teal}{\rule{\linewidth}{.5pt}}
+\medskip\textcolor{Teal}{\rule{\linewidth}{.5pt}}
+
+
 
 {\small\sffamily\href{https://github.com/ReviveCoding/physical-health-timestep}{ReviveCoding / physical-health-timestep}\par}
 
